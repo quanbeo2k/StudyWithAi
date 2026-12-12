@@ -9,8 +9,8 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
-import { validateQuestionLatex } from './src/utils/latex';
-import type { ImportedQuestionDraft, QuestionType } from './src/types/study';
+import { validateQuestionLatex } from './src/utils/latex.ts';
+import type { ImportedQuestionDraft, QuestionType } from './src/types/study.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -584,7 +584,11 @@ async function startServer() {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
-      app.get('/{*splat}', (_req, res) => {
+      app.get('*', (req, res, next) => {
+        if (req.path.startsWith('/api/')) {
+          next();
+          return;
+        }
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

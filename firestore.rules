@@ -71,6 +71,13 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/classes/$(classId)/members/$(request.auth.uid));
     }
 
+    function hasSubmittedExam(examId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/submissions/$(examId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/submissions/$(examId + '_' + request.auth.uid)).data.studentId == request.auth.uid
+        && get(/databases/$(database)/documents/submissions/$(examId + '_' + request.auth.uid)).data.status in ['submitted', 'graded'];
+    }
+
     // --- Validation Blueprints ---
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'isActive', 'createdAt', 'updatedAt'])
@@ -170,7 +177,7 @@ service cloud.firestore {
 
     function isValidExam(data) {
       return data.keys().hasAll(['title', 'description', 'subject', 'classId', 'className', 'teacherId', 'teacherName', 'durationMinutes', 'status', 'questionCount', 'totalPoints', 'sourceType', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'description', 'subject', 'classId', 'className', 'teacherId', 'teacherName', 'durationMinutes', 'status', 'questionCount', 'totalPoints', 'sourceType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'description', 'subject', 'classId', 'className', 'teacherId', 'teacherName', 'durationMinutes', 'status', 'questionCount', 'totalPoints', 'sourceType', 'allowReview', 'createdAt', 'updatedAt'])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.description is string && data.description.size() <= 1000
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
@@ -183,6 +190,7 @@ service cloud.firestore {
         && data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 150
         && data.totalPoints is number && data.totalPoints > 0 && data.totalPoints <= 1000
         && data.sourceType in ['manual', 'ai_import']
+        && (!('allowReview' in data) || data.allowReview is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -510,7 +518,10 @@ service cloud.firestore {
       allow get: if isValidId(examId) && isVerifiedUser() && (
         isAdmin()
         || existing().teacherId == request.auth.uid
-        || (existing().status == 'published' && isClassMember(existing().classId))
+        || (isClassMember(existing().classId) && (
+          existing().status == 'published'
+          || (existing().status == 'closed' && hasSubmittedExam(examId))
+        ))
       );
       allow list: if isVerifiedUser() && (
         isAdmin()
@@ -522,7 +533,8 @@ service cloud.firestore {
         && isValidId(examId)
         && isValidExam(incoming())
         && incoming().teacherId == request.auth.uid
-        && isClassTeacher(incoming().classId)
+        && exists(/databases/$(database)/documents/classes/$(incoming().classId))
+        && (isAdmin() || isClassTeacher(incoming().classId))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -535,7 +547,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (isAdmin() || existing().teacherId == request.auth.uid)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'subject', 'durationMinutes', 'status', 'questionCount', 'totalPoints', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'subject', 'durationMinutes', 'status', 'questionCount', 'totalPoints', 'allowReview', 'updatedAt']);
 
       allow delete: if isValidId(examId) && isVerifiedUser() && (
         isAdmin() || existing().teacherId == request.auth.uid
@@ -545,14 +557,18 @@ service cloud.firestore {
         allow get: if isValidId(examId) && isValidId(questionId) && isVerifiedUser() && (
           isAdmin()
           || get(/databases/$(database)/documents/exams/$(examId)).data.teacherId == request.auth.uid
-          || (get(/databases/$(database)/documents/exams/$(examId)).data.status == 'published'
-              && isClassMember(get(/databases/$(database)/documents/exams/$(examId)).data.classId))
+          || (isClassMember(get(/databases/$(database)/documents/exams/$(examId)).data.classId) && (
+            get(/databases/$(database)/documents/exams/$(examId)).data.status == 'published'
+            || (get(/databases/$(database)/documents/exams/$(examId)).data.status == 'closed' && hasSubmittedExam(examId))
+          ))
         );
         allow list: if isValidId(examId) && isVerifiedUser() && (
           isAdmin()
           || get(/databases/$(database)/documents/exams/$(examId)).data.teacherId == request.auth.uid
-          || (get(/databases/$(database)/documents/exams/$(examId)).data.status == 'published'
-              && isClassMember(get(/databases/$(database)/documents/exams/$(examId)).data.classId))
+          || (isClassMember(get(/databases/$(database)/documents/exams/$(examId)).data.classId) && (
+            get(/databases/$(database)/documents/exams/$(examId)).data.status == 'published'
+            || (get(/databases/$(database)/documents/exams/$(examId)).data.status == 'closed' && hasSubmittedExam(examId))
+          ))
         );
         allow create: if isTeacherOrAdmin()
           && isValidId(examId)
@@ -654,7 +670,8 @@ service cloud.firestore {
         && isValidId(assignmentId)
         && isValidAssignment(incoming())
         && incoming().teacherId == request.auth.uid
-        && isClassTeacher(incoming().classId)
+        && exists(/databases/$(database)/documents/classes/$(incoming().classId))
+        && (isAdmin() || isClassTeacher(incoming().classId))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isTeacherOrAdmin()

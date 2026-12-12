@@ -55,6 +55,7 @@ export function ExamsView({
   const [durationMinutes, setDurationMinutes] = useState(45);
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
   const [publishNow, setPublishNow] = useState(true);
+  const [allowReview, setAllowReview] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -97,6 +98,7 @@ export function ExamsView({
         questionCount: chosenQuestions.length,
         totalPoints,
         sourceType: 'manual',
+        allowReview,
         createdAt: now,
         updatedAt: now,
       });
@@ -135,6 +137,18 @@ export function ExamsView({
     try {
       await updateDoc(doc(db, 'exams', exam.id), {
         status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      await onRefresh();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `exams/${exam.id}`);
+    }
+  };
+
+  const handleToggleAllowReview = async (exam: Exam) => {
+    try {
+      await updateDoc(doc(db, 'exams', exam.id), {
+        allowReview: exam.allowReview === false,
         updatedAt: serverTimestamp(),
       });
       await onRefresh();
@@ -259,6 +273,7 @@ export function ExamsView({
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
+                    {profile.role === 'admin' ? ` — GV: ${c.teacherName}` : ''}
                   </option>
                 ))}
               </select>
@@ -342,15 +357,26 @@ export function ExamsView({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={publishNow}
-                onChange={(e) => setPublishNow(e.target.checked)}
-                className="rounded border-slate-300 text-indigo-600"
-              />
-              <span>Xuất bản ngay để học sinh vào thi</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={publishNow}
+                  onChange={(e) => setPublishNow(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>Xuất bản ngay để học sinh vào thi</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={allowReview}
+                  onChange={(e) => setAllowReview(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>Cho phép học sinh xem đáp án &amp; lời giải sau khi nộp</span>
+              </label>
+            </div>
             <div className="flex gap-3">
               <button
                 type="button"
@@ -433,7 +459,7 @@ export function ExamsView({
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   {isTeacherOrAdmin ? (
                     <>
-                      <div className="flex items-center gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-3 text-xs">
                         <button
                           type="button"
                           onClick={() => handlePreviewExam(exam)}
@@ -460,6 +486,13 @@ export function ExamsView({
                             Đóng đề
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleAllowReview(exam)}
+                          className="text-slate-600 dark:text-slate-300 hover:underline font-medium"
+                        >
+                          {exam.allowReview === false ? 'Mở đáp án' : 'Ẩn đáp án'}
+                        </button>
                       </div>
                       <button
                         type="button"
@@ -472,29 +505,45 @@ export function ExamsView({
                     </>
                   ) : (
                     <div className="w-full flex items-center justify-between gap-3">
-                      {mySub ? (
-                        <span className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                          {mySub.status === 'in_progress'
-                            ? 'Đang làm dở'
-                            : `Điểm: ${mySub.totalScore}/${mySub.maxScore}`}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-slate-500">Chưa làm bài</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onStartExam(exam)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>
-                          {mySub?.status === 'in_progress'
-                            ? 'Tiếp tục làm'
-                            : mySub
-                              ? 'Xem chi tiết'
-                              : 'Bắt đầu làm bài'}
-                        </span>
-                      </button>
+                      {(() => {
+                        const hasSubmitted =
+                          mySub?.status === 'submitted' || mySub?.status === 'graded';
+                        const canEnter = exam.status === 'published' || hasSubmitted;
+                        const canViewResults = exam.allowReview !== false;
+                        return (
+                          <>
+                            {mySub ? (
+                              <span className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                                {mySub.status === 'in_progress'
+                                  ? 'Đang làm dở'
+                                  : canViewResults
+                                    ? `Điểm: ${mySub.totalScore}/${mySub.maxScore}`
+                                    : 'Đã nộp · Đang ẩn kết quả'}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-500">Chưa làm bài</span>
+                            )}
+                            {canEnter ? (
+                              <button
+                                type="button"
+                                onClick={() => onStartExam(exam)}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                <span>
+                                  {mySub?.status === 'in_progress'
+                                    ? 'Tiếp tục làm'
+                                    : hasSubmitted
+                                      ? 'Xem chi tiết'
+                                      : 'Bắt đầu làm bài'}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="text-xs font-medium text-slate-400">Đã đóng</span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

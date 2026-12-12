@@ -229,11 +229,14 @@ export default function App() {
           ),
         ]);
 
+        const subList = subSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ExamSubmission, 'id'>),
+        }));
+
         const enrList = enrSnap.docs.map((d) => d.data() as StudentEnrollment);
         setEnrollments(enrList);
-        setSubmissions(
-          subSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSubmission, 'id'>) })),
-        );
+        setSubmissions(subList);
 
         const examResults: Exam[] = [];
         const asgResults: Assignment[] = [];
@@ -263,6 +266,33 @@ export default function App() {
             asgSnap.docs.forEach((d) =>
               asgResults.push({ id: d.id, ...(d.data() as Omit<Assignment, 'id'>) }),
             );
+          }),
+        );
+
+        // Also fetch closed exams where the student already has a submitted/graded submission
+        const loadedExamIds = new Set(examResults.map((e) => e.id));
+        const reviewExamIds = Array.from(
+          new Set(
+            subList
+              .filter(
+                (s) =>
+                  (s.status === 'submitted' || s.status === 'graded') &&
+                  !loadedExamIds.has(s.examId),
+              )
+              .map((s) => s.examId),
+          ),
+        );
+
+        await Promise.all(
+          reviewExamIds.slice(0, 30).map(async (exId) => {
+            try {
+              const exDoc = await getDoc(doc(db, 'exams', exId));
+              if (exDoc.exists()) {
+                examResults.push({ id: exDoc.id, ...(exDoc.data() as Omit<Exam, 'id'>) });
+              }
+            } catch {
+              // Ignore if exam was deleted or access was revoked
+            }
           }),
         );
 

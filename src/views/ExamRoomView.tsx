@@ -61,6 +61,7 @@ export function ExamRoomView({
   const [lastSavedAt, setLastSavedAt] = useState<string>('');
   const [secondsLeft, setSecondsLeft] = useState(exam.durationMinutes * 60);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [closedBlocked, setClosedBlocked] = useState(false);
 
   const answersRef = useRef(answers);
   answersRef.current = answers;
@@ -72,7 +73,30 @@ export function ExamRoomView({
     let active = true;
     async function initRoom() {
       setLoading(true);
+      setClosedBlocked(false);
       try {
+        const subRef = doc(db, 'submissions', submissionId);
+        const subSnap = await getDoc(subRef);
+        const existingSub = subSnap.exists()
+          ? ({
+              id: subSnap.id,
+              ...(subSnap.data() as Omit<ExamSubmission, 'id'>),
+            } as ExamSubmission)
+          : null;
+
+        const hasCompletedSubmission =
+          existingSub !== null &&
+          (existingSub.status === 'submitted' || existingSub.status === 'graded');
+
+        // Block entering or starting an unsubmitted attempt when the exam is no longer published
+        if (exam.status !== 'published' && !hasCompletedSubmission) {
+          if (!active) return;
+          setQuestions([]);
+          setSubmission(existingSub);
+          setClosedBlocked(true);
+          return;
+        }
+
         const qSnap = await getDocs(
           query(
             collection(db, 'exams', exam.id, 'questions'),
@@ -85,15 +109,9 @@ export function ExamRoomView({
           ...(d.data() as Omit<ExamQuestion, 'id'>),
         }));
 
-        const subRef = doc(db, 'submissions', submissionId);
-        const subSnap = await getDoc(subRef);
-
         let activeSub: ExamSubmission;
-        if (subSnap.exists()) {
-          activeSub = {
-            id: subSnap.id,
-            ...(subSnap.data() as Omit<ExamSubmission, 'id'>),
-          };
+        if (existingSub) {
+          activeSub = existingSub;
         } else {
           const maxScore =
             Math.round(loadedQuestions.reduce((a, q) => a + (Number(q.points) || 1), 0) * 100) /
@@ -160,7 +178,7 @@ export function ExamRoomView({
       active = false;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [exam.id, exam.title, exam.subject, exam.classId, exam.teacherId, exam.durationMinutes, exam.totalPoints, profile.uid, profile.displayName, submissionId, draftStorageKey]);
+  }, [exam.id, exam.title, exam.subject, exam.classId, exam.teacherId, exam.durationMinutes, exam.totalPoints, exam.status, profile.uid, profile.displayName, submissionId, draftStorageKey]);
 
   const persistDraftToFirestore = useCallback(
     async (draftAnswers: Record<string, string>) => {
@@ -279,6 +297,23 @@ export function ExamRoomView({
     );
   }
 
+  if (closedBlocked) {
+    return (
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          Kỳ thi này đã đóng và bạn chưa hoàn thành nộp bài, nên không thể truy cập nội dung đề thi.
+        </p>
+        <button
+          type="button"
+          onClick={onExit}
+          className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+        >
+          Quay lại danh sách kỳ thi
+        </button>
+      </div>
+    );
+  }
+
   if (!submission || questions.length === 0) {
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
@@ -297,10 +332,12 @@ export function ExamRoomView({
   }
 
   const isCompleted = submission.status !== 'in_progress';
-  const scoreBreakdown = isCompleted ? calculateAutoScore(questions, submission.answers || {}) : null;
+  const canViewResults = exam.allowReview !== false;
+  const scoreBreakdown =
+    isCompleted && canViewResults ? calculateAutoScore(questions, submission.answers || {}) : null;
 
-  // Post-submit Review View
-  if (isCompleted && scoreBreakdown) {
+  // Post-submit Review View (Read-only, respects closed exams and exam.allowReview)
+  if (isCompleted) {
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -317,7 +354,9 @@ export function ExamRoomView({
             type="button"
             onClick={() =>
               onAskTutor(
-                `Tôi vừa hoàn thành bài thi "${exam.title}" (${exam.subject}) với điểm ${submission.totalScore}/${submission.maxScore}. Hãy giúp tôi ôn tập các phần kiến thức trọng tâm của môn này.`,
+                canViewResults
+                  ? `Tôi vừa hoàn thành bài thi "${exam.title}" (${exam.subject}) với điểm ${submission.totalScore}/${submission.maxScore}. Hãy giúp tôi ôn tập các phần kiến thức trọng tâm của môn này.`
+                  : `Tôi vừa hoàn thành bài thi "${exam.title}" (${exam.subject}). Hãy giúp tôi ôn tập các phần kiến thức trọng tâm của môn này.`,
                 exam.subject,
               )
             }
@@ -328,23 +367,33 @@ export function ExamRoomView({
           </button>
         </div>
 
+        {!canViewResults && (
+          <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl p-4 text-xs text-amber-800 dark:text-amber-200">
+            Giáo viên chưa mở chế độ xem kết quả chi tiết, đáp án đúng và lời giải cho kỳ thi này. Bạn vẫn có thể xem lại câu hỏi và bài làm đã nộp của mình.
+          </div>
+        )}
+
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 grid grid-cols-1 sm:grid-cols-4 gap-6">
           <div>
             <p className="text-xs text-slate-500">Tổng điểm hiện tại</p>
             <p className="text-3xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1">
-              {submission.totalScore} / {submission.maxScore}
+              {canViewResults ? `${submission.totalScore} / ${submission.maxScore}` : 'Đang ẩn'}
             </p>
           </div>
           <div>
             <p className="text-xs text-slate-500">Điểm chấm tự động</p>
             <p className="text-xl font-semibold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums mt-1">
-              {submission.autoScore}
+              {canViewResults ? submission.autoScore : 'Đang ẩn'}
             </p>
           </div>
           <div>
             <p className="text-xs text-slate-500">Điểm tự luận</p>
             <p className="text-xl font-semibold text-indigo-600 dark:text-indigo-400 font-mono tabular-nums mt-1">
-              {submission.status === 'graded' ? submission.essayScore : 'Chờ chấm'}
+              {!canViewResults
+                ? 'Đang ẩn'
+                : submission.status === 'graded'
+                  ? submission.essayScore
+                  : 'Chờ chấm'}
             </p>
           </div>
           <div>
@@ -355,7 +404,7 @@ export function ExamRoomView({
           </div>
         </div>
 
-        {submission.teacherFeedback && (
+        {canViewResults && submission.teacherFeedback && (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-1">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               Nhận xét của giáo viên
@@ -369,7 +418,7 @@ export function ExamRoomView({
         <div className="space-y-4">
           {questions.map((q, idx) => {
             const stuAns = submission.answers?.[q.id] || '';
-            const info = scoreBreakdown.breakdown[q.id];
+            const info = scoreBreakdown?.breakdown[q.id];
             return (
               <div
                 key={q.id}
@@ -380,7 +429,11 @@ export function ExamRoomView({
                     Câu {idx + 1} · {QUESTION_TYPE_LABELS[q.type]}
                   </span>
                   <div className="flex items-center gap-3">
-                    {q.type === 'essay' ? (
+                    {!canViewResults ? (
+                      <span className="text-slate-500 dark:text-slate-400 font-medium tabular-nums">
+                        Đã nộp ({q.points}đ)
+                      </span>
+                    ) : q.type === 'essay' ? (
                       <span className="text-indigo-600 dark:text-indigo-400 font-medium">
                         Tự luận ({q.points}đ)
                       </span>
@@ -403,7 +456,9 @@ export function ExamRoomView({
                       type="button"
                       onClick={() =>
                         onAskTutor(
-                          `Hãy giải thích chi tiết câu hỏi sau và chỉ ra cách làm đúng:\nĐề bài: ${q.content}\nPhương án: ${q.options.join(' | ')}\nĐáp án của tôi: ${stuAns || '(Bỏ trống)'}\nĐáp án chuẩn: ${q.correctAnswer}`,
+                          canViewResults
+                            ? `Hãy giải thích chi tiết câu hỏi sau và chỉ ra cách làm đúng:\nĐề bài: ${q.content}\nPhương án: ${q.options.join(' | ')}\nĐáp án của tôi: ${stuAns || '(Bỏ trống)'}\nĐáp án chuẩn: ${q.correctAnswer}`
+                            : `Hãy giúp tôi hiểu kiến thức liên quan đến câu hỏi sau:\nĐề bài: ${q.content}\nPhương án: ${q.options.join(' | ')}\nBài làm của tôi: ${stuAns || '(Bỏ trống)'}`,
                           exam.subject,
                         )
                       }
@@ -418,24 +473,26 @@ export function ExamRoomView({
                   <MathText text={q.content} />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className={`grid grid-cols-1 ${canViewResults ? 'sm:grid-cols-2' : ''} gap-3 text-xs`}>
                   <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                     <p className="text-slate-500 mb-1">Bài làm của bạn</p>
                     <div className="font-medium text-slate-900 dark:text-white">
                       {stuAns ? <MathText text={stuAns} /> : <span className="italic text-slate-400">Chưa trả lời</span>}
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900">
-                    <p className="text-emerald-700 dark:text-emerald-400 mb-1">
-                      {q.type === 'essay' ? 'Hướng dẫn chấm / Đáp án mẫu' : 'Đáp án chuẩn'}
-                    </p>
-                    <div className="font-medium text-slate-900 dark:text-white">
-                      {q.correctAnswer ? <MathText text={q.correctAnswer} /> : 'Chấm theo biểu điểm giáo viên'}
+                  {canViewResults && (
+                    <div className="p-3 rounded-lg bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900">
+                      <p className="text-emerald-700 dark:text-emerald-400 mb-1">
+                        {q.type === 'essay' ? 'Hướng dẫn chấm / Đáp án mẫu' : 'Đáp án chuẩn'}
+                      </p>
+                      <div className="font-medium text-slate-900 dark:text-white">
+                        {q.correctAnswer ? <MathText text={q.correctAnswer} /> : 'Chấm theo biểu điểm giáo viên'}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
 
-                {q.explanation && (
+                {canViewResults && q.explanation && (
                   <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-300">
                     <span className="font-semibold">Lời giải chi tiết: </span>
                     <MathText text={q.explanation} />

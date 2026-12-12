@@ -76,6 +76,7 @@ export function AiImporterView({
   const [targetClassId, setTargetClassId] = useState(classes[0]?.id || '');
   const [durationMinutes, setDurationMinutes] = useState(45);
   const [saveToBank, setSaveToBank] = useState(true);
+  const [allowReview, setAllowReview] = useState(true);
   const [confirmAckWarnings, setConfirmAckWarnings] = useState(false);
 
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -298,6 +299,7 @@ export function AiImporterView({
         questionCount: analysis.questions.length,
         totalPoints,
         sourceType: 'ai_import',
+        allowReview,
         createdAt: now,
         updatedAt: now,
       });
@@ -550,6 +552,7 @@ export function AiImporterView({
                     classes.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
+                        {profile.role === 'admin' ? ` — GV: ${c.teacherName}` : ''}
                       </option>
                     ))
                   )}
@@ -796,6 +799,16 @@ export function AiImporterView({
                     className="mt-0.5 rounded border-slate-300 text-indigo-600"
                   />
                   <span>Lưu đồng thời các câu hỏi vào Ngân hàng câu hỏi</span>
+                </label>
+
+                <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={allowReview}
+                    onChange={(e) => setAllowReview(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>Cho phép học sinh xem đáp án &amp; lời giải sau khi nộp</span>
                 </label>
 
                 {recomputedStats.warningCount > 0 && (

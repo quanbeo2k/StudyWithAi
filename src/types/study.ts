@@ -80,6 +80,7 @@ export interface Exam {
   questionCount: number;
   totalPoints: number;
   sourceType: 'manual' | 'ai_import';
+  allowReview?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

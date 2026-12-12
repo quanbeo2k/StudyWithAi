@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -94,24 +95,47 @@ export function AssignmentsView({
     setNotice('');
     setLoadingWork(true);
     try {
-      const snap = await getDocs(
-        query(collection(db, 'assignments', asg.id, 'studentWork'), limit(100)),
-      );
-      const list = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<AssignmentSubmission, 'id'>),
-      }));
-      setWorkList(list);
-      const myWork = list.find((w) => w.studentId === profile.uid);
-      setStudentAnswer(myWork?.content || '');
+      if (isTeacherOrAdmin) {
+        const snap = await getDocs(
+          query(collection(db, 'assignments', asg.id, 'studentWork'), limit(100)),
+        );
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AssignmentSubmission, 'id'>),
+        }));
+        setWorkList(list);
+        const myWork = list.find((w) => w.studentId === profile.uid);
+        setStudentAnswer(myWork?.content || '');
 
-      const gMap: Record<string, { score: string; feedback: string }> = {};
-      for (const w of list) {
-        gMap[w.studentId] = { score: String(w.score ?? 0), feedback: w.feedback ?? '' };
+        const gMap: Record<string, { score: string; feedback: string }> = {};
+        for (const w of list) {
+          gMap[w.studentId] = { score: String(w.score ?? 0), feedback: w.feedback ?? '' };
+        }
+        setGradingMap(gMap);
+      } else {
+        const workRef = doc(db, 'assignments', asg.id, 'studentWork', profile.uid);
+        const snap = await getDoc(workRef);
+        if (snap.exists()) {
+          const myWork: AssignmentSubmission = {
+            id: snap.id,
+            ...(snap.data() as Omit<AssignmentSubmission, 'id'>),
+          };
+          setWorkList([myWork]);
+          setStudentAnswer(myWork.content || '');
+        } else {
+          setWorkList([]);
+          setStudentAnswer('');
+        }
+        setGradingMap({});
       }
-      setGradingMap(gMap);
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, `assignments/${asg.id}/studentWork`);
+      handleFirestoreError(
+        error,
+        isTeacherOrAdmin ? OperationType.LIST : OperationType.GET,
+        isTeacherOrAdmin
+          ? `assignments/${asg.id}/studentWork`
+          : `assignments/${asg.id}/studentWork/${profile.uid}`,
+      );
     } finally {
       setLoadingWork(false);
     }
@@ -233,6 +257,7 @@ export function AssignmentsView({
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
+                    {profile.role === 'admin' ? ` — GV: ${c.teacherName}` : ''}
                   </option>
                 ))}
               </select>

@@ -254,6 +254,7 @@ export function AnalyticsView({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {completedSubs.map((sub) => {
                   const matchedExam = exams.find((e) => e.id === sub.examId);
+                  const hideResult = !isTeacherOrAdmin && matchedExam?.allowReview === false;
                   return (
                     <tr key={sub.id} className="h-11 hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="py-2 pr-4 font-medium text-slate-900 dark:text-white">
@@ -277,7 +278,7 @@ export function AnalyticsView({
                         </span>
                       </td>
                       <td className="py-2 pr-4 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                        {sub.totalScore} / {sub.maxScore}
+                        {hideResult ? 'Đang ẩn' : `${sub.totalScore} / ${sub.maxScore}`}
                       </td>
                       <td className="py-2 text-right whitespace-nowrap space-x-3 text-xs">
                         {!isTeacherOrAdmin && matchedExam && (
@@ -294,7 +295,9 @@ export function AnalyticsView({
                           type="button"
                           onClick={() =>
                             onAskTutor(
-                              `Tôi muốn ôn tập lại kiến thức cho bài thi "${sub.examTitle}" (${sub.subject}), kết quả đạt ${sub.totalScore}/${sub.maxScore}.`,
+                              hideResult
+                                ? `Tôi muốn ôn tập lại kiến thức cho bài thi "${sub.examTitle}" (${sub.subject}).`
+                                : `Tôi muốn ôn tập lại kiến thức cho bài thi "${sub.examTitle}" (${sub.subject}), kết quả đạt ${sub.totalScore}/${sub.maxScore}.`,
                               sub.subject,
                             )
                           }

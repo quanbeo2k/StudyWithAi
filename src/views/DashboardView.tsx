@@ -191,7 +191,7 @@ export function DashboardView({
             </button>
           </div>
 
-          {exams.length === 0 ? (
+          {(isTeacherOrAdmin ? exams : publishedExams).length === 0 ? (
             <div className="py-10 text-center space-y-3">
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 {isTeacherOrAdmin
@@ -209,7 +209,7 @@ export function DashboardView({
             </div>
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {exams.slice(0, 5).map((exam) => {
+              {(isTeacherOrAdmin ? exams : publishedExams).slice(0, 5).map((exam) => {
                 const sub = submissions.find(
                   (s) => s.examId === exam.id && s.studentId === profile.uid,
                 );
@@ -243,7 +243,9 @@ export function DashboardView({
                           {sub?.status === 'in_progress'
                             ? 'Tiếp tục làm bài'
                             : sub
-                              ? 'Xem kết quả'
+                              ? exam.allowReview === false
+                                ? 'Xem bài làm'
+                                : 'Xem kết quả'
                               : 'Bắt đầu thi'}
                         </button>
                       )}

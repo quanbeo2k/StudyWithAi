@@ -136,6 +136,7 @@
         "questionCount": { "type": "integer" },
         "totalPoints": { "type": "number" },
         "sourceType": { "type": "string", "enum": ["manual", "ai_import"] },
+        "allowReview": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -323,7 +324,7 @@
     },
     "/exams/{examId}": {
       "schema": { "$ref": "#/entities/Exam" },
-      "description": "Examinations assigned to classes."
+      "description": "Examinations assigned to classes (managed by class teacher or admin)."
     },
     "/exams/{examId}/questions/{questionId}": {
       "schema": { "$ref": "#/entities/ExamQuestion" },
@@ -339,7 +340,7 @@
     },
     "/assignments/{assignmentId}": {
       "schema": { "$ref": "#/entities/Assignment" },
-      "description": "Classroom assignments."
+      "description": "Classroom assignments (managed by class teacher or admin)."
     },
     "/assignments/{assignmentId}/studentWork/{studentId}": {
       "schema": { "$ref": "#/entities/AssignmentSubmission" },

@@ -1,5 +1,5 @@
 import katex from 'katex';
-import type { ExamQuestion, LatexValidationIssue } from '../types/study';
+import type { ExamQuestion, LatexValidationIssue } from '../types/study.ts';
 
 /**
  * Normalizes common Word / OCR math artifacts into KaTeX-compatible LaTeX delimiters and commands.
