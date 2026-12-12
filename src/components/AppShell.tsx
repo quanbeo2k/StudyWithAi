@@ -12,7 +12,6 @@ import {
   Moon,
   PenTool,
   ShieldCheck,
-  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
@@ -35,7 +34,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'ai_importer', label: 'Nhập đề AI', icon: FileUp, roles: ['admin', 'teacher'] },
   { id: 'grading', label: 'Chấm bài & Duyệt điểm', icon: ClipboardCheck, roles: ['admin', 'teacher'] },
   { id: 'analytics', label: 'Phân tích & Lịch sử', icon: BarChart3, roles: ['admin', 'teacher', 'student'] },
-  { id: 'ai_tutor', label: 'Gia sư AI', icon: Sparkles, roles: ['admin', 'teacher', 'student'] },
   { id: 'admin_users', label: 'Quản trị phân quyền', icon: ShieldCheck, roles: ['admin'] },
 ];
 

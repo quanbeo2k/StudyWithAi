@@ -1,13 +1,52 @@
-import React, { useMemo, useState } from 'react';
-import { BarChart3, Eye, Sparkles } from 'lucide-react';
-import type { Exam, ExamSubmission, UserProfile } from '../types/study';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+} from 'firebase/firestore';
+import { AlertCircle, BarChart3, Download, Eye } from 'lucide-react';
+import { db } from '../firebase';
+import { MathText } from '../components/MathText';
+import { calculateAutoScore } from '../utils/latex';
+import type {
+  Exam,
+  ExamQuestion,
+  ExamSubmission,
+  QuestionType,
+  UserProfile,
+} from '../types/study';
+import { QUESTION_TYPE_LABELS } from '../types/study';
 
 interface AnalyticsViewProps {
   profile: UserProfile;
   exams: Exam[];
   submissions: ExamSubmission[];
   onReviewExam: (exam: Exam) => void;
-  onAskTutor: (contextText: string, subject: string) => void;
+}
+
+interface AnswerKeyMapDoc {
+  keys?: Record<
+    string,
+    {
+      type: QuestionType;
+      correctAnswer: string;
+      explanation: string;
+      points: number;
+      orderIndex: number;
+    }
+  >;
+}
+
+function escapeCsvCell(value: unknown): string {
+  let str = String(value ?? '');
+  if (/^[=+\-@]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
 }
 
 export function AnalyticsView({
@@ -15,10 +54,77 @@ export function AnalyticsView({
   exams,
   submissions,
   onReviewExam,
-  onAskTutor,
 }: AnalyticsViewProps) {
   const isTeacherOrAdmin = profile.role === 'teacher' || profile.role === 'admin';
   const [subjectFilter, setSubjectFilter] = useState('all');
+
+  // Teacher/Admin item error analysis state
+  const examsWithSubs = useMemo(() => {
+    const subExamIds = new Set(
+      submissions
+        .filter((s) => s.status === 'submitted' || s.status === 'graded')
+        .map((s) => s.examId),
+    );
+    return exams.filter((e) => subExamIds.has(e.id));
+  }, [exams, submissions]);
+
+  const [selectedExamId, setSelectedExamId] = useState('');
+  const [analysisQuestions, setAnalysisQuestions] = useState<ExamQuestion[]>([]);
+  const [loadingAnalysis, setLoadingAnalysis] = useState(false);
+
+  useEffect(() => {
+    if (!selectedExamId && examsWithSubs.length > 0) {
+      setSelectedExamId(examsWithSubs[0].id);
+    }
+  }, [examsWithSubs, selectedExamId]);
+
+  useEffect(() => {
+    if (!isTeacherOrAdmin || !selectedExamId) {
+      setAnalysisQuestions([]);
+      return;
+    }
+    let active = true;
+    async function loadExamQuestions() {
+      setLoadingAnalysis(true);
+      try {
+        const [qSnap, keySnap] = await Promise.all([
+          getDocs(
+            query(
+              collection(db, 'exams', selectedExamId, 'questions'),
+              orderBy('orderIndex', 'asc'),
+              limit(150),
+            ),
+          ),
+          getDoc(doc(db, 'exams', selectedExamId, 'answerKeys', 'main')),
+        ]);
+        if (!active) return;
+
+        const keyMap = keySnap.exists()
+          ? (keySnap.data() as AnswerKeyMapDoc).keys || {}
+          : {};
+
+        const loaded: ExamQuestion[] = qSnap.docs.map((d) => {
+          const base = d.data() as Omit<ExamQuestion, 'id'>;
+          const k = keyMap[d.id];
+          return {
+            id: d.id,
+            ...base,
+            correctAnswer: k?.correctAnswer ?? base.correctAnswer,
+            explanation: k?.explanation ?? base.explanation,
+          };
+        });
+        setAnalysisQuestions(loaded);
+      } catch {
+        if (active) setAnalysisQuestions([]);
+      } finally {
+        if (active) setLoadingAnalysis(false);
+      }
+    }
+    loadExamQuestions();
+    return () => {
+      active = false;
+    };
+  }, [isTeacherOrAdmin, selectedExamId]);
 
   const completedSubs = useMemo(() => {
     return submissions
@@ -85,6 +191,101 @@ export function AnalyticsView({
     });
   }, [completedSubs]);
 
+  const itemErrorStats = useMemo(() => {
+    if (!isTeacherOrAdmin || !selectedExamId || analysisQuestions.length === 0) return [];
+    const targetSubs = submissions.filter(
+      (s) =>
+        s.examId === selectedExamId &&
+        (s.status === 'submitted' || s.status === 'graded'),
+    );
+    if (targetSubs.length === 0) return [];
+
+    const objectiveQuestions = analysisQuestions.filter(
+      (q) => q.type !== 'essay' && Boolean(q.correctAnswer),
+    );
+    if (objectiveQuestions.length === 0) return [];
+
+    const wrongCounts = new Map<string, number>();
+    for (const sub of targetSubs) {
+      const graded = calculateAutoScore(objectiveQuestions, sub.answers || {});
+      for (const q of objectiveQuestions) {
+        const res = graded.breakdown[q.id];
+        if (res && res.isCorrect === false) {
+          wrongCounts.set(q.id, (wrongCounts.get(q.id) || 0) + 1);
+        }
+      }
+    }
+
+    return objectiveQuestions
+      .map((q) => {
+        const wrong = wrongCounts.get(q.id) || 0;
+        const rate = Math.round((wrong / targetSubs.length) * 100);
+        return {
+          question: q,
+          wrongCount: wrong,
+          totalSubmissions: targetSubs.length,
+          wrongRate: rate,
+        };
+      })
+      .sort((a, b) => b.wrongRate - a.wrongRate);
+  }, [isTeacherOrAdmin, selectedExamId, analysisQuestions, submissions]);
+
+  const handleExportCsv = () => {
+    if (completedSubs.length === 0) return;
+
+    const headers = isTeacherOrAdmin
+      ? ['Đề thi', 'Môn học', 'Học sinh', 'Điểm đạt', 'Điểm tối đa', 'Quy đổi thang 10', 'Trạng thái']
+      : ['Đề thi', 'Môn học', 'Điểm đạt', 'Điểm tối đa', 'Quy đổi thang 10', 'Trạng thái'];
+
+    const rows = completedSubs.map((sub) => {
+      const matchedExam = exams.find((e) => e.id === sub.examId);
+      const hideResult = !isTeacherOrAdmin && matchedExam?.allowReview === false;
+      const scoreTen =
+        !hideResult && sub.maxScore > 0
+          ? (Math.round((sub.totalScore / sub.maxScore) * 10 * 10) / 10).toFixed(1)
+          : 'Đang ẩn';
+      const statusLabel = sub.status === 'graded' ? 'Đã chấm đủ' : 'Chờ chấm tự luận';
+
+      if (isTeacherOrAdmin) {
+        return [
+          sub.examTitle,
+          sub.subject,
+          sub.studentName,
+          sub.totalScore,
+          sub.maxScore,
+          scoreTen,
+          statusLabel,
+        ];
+      }
+      return [
+        sub.examTitle,
+        sub.subject,
+        hideResult ? 'Đang ẩn' : sub.totalScore,
+        sub.maxScore,
+        scoreTen,
+        statusLabel,
+      ];
+    });
+
+    const csvBody = [
+      headers.map(escapeCsvCell).join(','),
+      ...rows.map((r) => r.map(escapeCsvCell).join(',')),
+    ].join('\r\n');
+
+    const blob = new Blob(['\uFEFF' + csvBody], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `ket-qua-thi-studyai-${dateStamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -93,22 +294,34 @@ export function AnalyticsView({
             {isTeacherOrAdmin ? 'Thống kê kết quả & Lịch sử thi' : 'Phân tích học tập & Lịch sử thi'}
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Theo dõi xu hướng điểm số quy đổi thang 10, năng lực theo môn và chi tiết từng bài đã nộp.
+            Theo dõi xu hướng điểm số quy đổi thang 10, năng lực theo môn và xuất bảng điểm Excel/CSV.
           </p>
         </div>
 
-        <select
-          value={subjectFilter}
-          onChange={(e) => setSubjectFilter(e.target.value)}
-          className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-        >
-          <option value="all">Tất cả môn học</option>
-          {subjectsAvailable.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={subjectFilter}
+            onChange={(e) => setSubjectFilter(e.target.value)}
+            className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+          >
+            <option value="all">Tất cả môn học</option>
+            {subjectsAvailable.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={completedSubs.length === 0}
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-40"
+          >
+            <Download className="w-4 h-4" />
+            <span>Xuất CSV (Excel)</span>
+          </button>
+        </div>
       </div>
 
       {/* 4-column Summary Metrics */}
@@ -231,6 +444,83 @@ export function AnalyticsView({
         </div>
       )}
 
+      {/* Teacher/Admin Item Error Analysis */}
+      {isTeacherOrAdmin && examsWithSubs.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600" />
+                <span>Thống kê câu hỏi nhiều học sinh trả lời sai</span>
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Tổng hợp tỉ lệ làm sai trên các câu trắc nghiệm, Đúng/Sai và điền khuyết theo từng đề thi.
+              </p>
+            </div>
+            <select
+              value={selectedExamId}
+              onChange={(e) => setSelectedExamId(e.target.value)}
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+            >
+              {examsWithSubs.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.title} ({ex.subject})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {loadingAnalysis ? (
+            <p className="text-xs text-slate-500 py-4">Đang phân tích dữ liệu câu hỏi...</p>
+          ) : itemErrorStats.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Chưa có câu hỏi chấm tự động hoặc chưa có đáp án chuẩn để thống kê.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {itemErrorStats.slice(0, 8).map((item) => (
+                <div
+                  key={item.question.id}
+                  className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      Câu {item.question.orderIndex + 1} · {QUESTION_TYPE_LABELS[item.question.type]}
+                    </span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        item.wrongRate >= 50
+                          ? 'text-red-600 dark:text-red-400'
+                          : item.wrongRate >= 25
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      Sai: {item.wrongCount}/{item.totalSubmissions} lượt ({item.wrongRate}%)
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-700 dark:text-slate-300 line-clamp-3">
+                    <MathText text={item.question.content} />
+                  </div>
+                  <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        item.wrongRate >= 50
+                          ? 'bg-red-500'
+                          : item.wrongRate >= 25
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${item.wrongRate}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Exam History Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
         <h3 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -291,21 +581,6 @@ export function AnalyticsView({
                             <span>Xem lại</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onAskTutor(
-                              hideResult
-                                ? `Tôi muốn ôn tập lại kiến thức cho bài thi "${sub.examTitle}" (${sub.subject}).`
-                                : `Tôi muốn ôn tập lại kiến thức cho bài thi "${sub.examTitle}" (${sub.subject}), kết quả đạt ${sub.totalScore}/${sub.maxScore}.`,
-                              sub.subject,
-                            )
-                          }
-                          className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline font-medium"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>Ôn với AI</span>
-                        </button>
                       </td>
                     </tr>
                   );

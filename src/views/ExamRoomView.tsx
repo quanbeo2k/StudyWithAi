@@ -15,15 +15,19 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  CheckSquare,
   Clock,
   Flag,
   Save,
   Send,
-  Sparkles,
+  Square,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { MathText } from '../components/MathText';
-import { calculateAutoScore } from '../utils/latex';
+import { apiUrl } from '../utils/api';
+import { calculateAutoScore, normalizeChoiceLetters } from '../utils/latex';
 import type {
   Exam,
   ExamQuestion,
@@ -37,7 +41,42 @@ interface ExamRoomViewProps {
   exam: Exam;
   onExit: () => void;
   onSubmitted: () => Promise<void>;
-  onAskTutor: (contextText: string, subject: string) => void;
+}
+
+interface ReviewKeyEntry {
+  questionId: string;
+  correctAnswer: string;
+  explanation: string;
+}
+
+function mergeAnswerKeysIntoQuestions(
+  baseQuestions: ExamQuestion[],
+  keys: ReviewKeyEntry[],
+): ExamQuestion[] {
+  if (!Array.isArray(keys) || keys.length === 0) return baseQuestions;
+  const keyMap = new Map(keys.map((k) => [k.questionId, k]));
+  return baseQuestions.map((q) => {
+    const matched = keyMap.get(q.id);
+    if (!matched) return q;
+    return {
+      ...q,
+      correctAnswer: matched.correctAnswer ?? q.correctAnswer,
+      explanation: matched.explanation ?? q.explanation,
+    };
+  });
+}
+
+function isMultiStatementTrueFalse(q: ExamQuestion): boolean {
+  if (q.type !== 'true_false') return false;
+  if (q.correctAnswer.includes(',')) return true;
+  if (q.options.length > 2) return true;
+  if (
+    q.options.length >= 2 &&
+    !q.options.every((opt) => /^(đúng|sai|true|false)$/i.test(opt.trim()))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function ExamRoomView({
@@ -45,7 +84,6 @@ export function ExamRoomView({
   exam,
   onExit,
   onSubmitted,
-  onAskTutor,
 }: ExamRoomViewProps) {
   const submissionId = `${exam.id}_${profile.uid}`;
   const draftStorageKey = `studyai_draft_${submissionId}`;
@@ -62,18 +100,38 @@ export function ExamRoomView({
   const [secondsLeft, setSecondsLeft] = useState(exam.durationMinutes * 60);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [closedBlocked, setClosedBlocked] = useState(false);
+  const [scheduleBlockedMsg, setScheduleBlockedMsg] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [pendingOfflineSync, setPendingOfflineSync] = useState(false);
 
   const answersRef = useRef(answers);
   answersRef.current = answers;
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSubmittedRef = useRef(false);
 
-  // Load exam questions + existing or new submission
+  // Monitor network status and auto-sync draft when connection returns
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Load exam questions + existing or new submission + authoritative server timer / post-submit review keys
   useEffect(() => {
     let active = true;
     async function initRoom() {
       setLoading(true);
       setClosedBlocked(false);
+      setScheduleBlockedMsg('');
+      setSubmitError('');
       try {
         const subRef = doc(db, 'submissions', submissionId);
         const subSnap = await getDoc(subRef);
@@ -97,6 +155,58 @@ export function ExamRoomView({
           return;
         }
 
+        const idToken = await auth.currentUser?.getIdToken().catch(() => '');
+        let serverRemainingSec: number | null = null;
+        let serverAttemptNumber = 1;
+
+        if (!hasCompletedSubmission && idToken) {
+          try {
+            const startRes = await fetch(apiUrl('/api/exam-sessions/start'), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({
+                examId: exam.id,
+              }),
+            });
+            if (startRes.status === 403) {
+              const errData = await startRes.json().catch(() => ({}));
+              if (!active) return;
+              setScheduleBlockedMsg(
+                typeof errData.error === 'string' && errData.error
+                  ? errData.error
+                  : 'Hiện tại không trong thời gian mở đề hoặc bạn đã hết lượt làm bài.',
+              );
+              setQuestions([]);
+              setSubmission(existingSub);
+              return;
+            }
+            if (startRes.ok) {
+              const startData = (await startRes.json()) as {
+                expiresAtMs?: number;
+                serverNowMs?: number;
+                attemptNumber?: number;
+              };
+              if (
+                typeof startData.expiresAtMs === 'number' &&
+                typeof startData.serverNowMs === 'number'
+              ) {
+                serverRemainingSec = Math.max(
+                  0,
+                  Math.floor((startData.expiresAtMs - startData.serverNowMs) / 1000),
+                );
+              }
+              if (typeof startData.attemptNumber === 'number') {
+                serverAttemptNumber = startData.attemptNumber;
+              }
+            }
+          } catch {
+            // Fallback gracefully to Firestore startedAt timer if local backend session unreachable
+          }
+        }
+
         const qSnap = await getDocs(
           query(
             collection(db, 'exams', exam.id, 'questions'),
@@ -104,10 +214,35 @@ export function ExamRoomView({
             limit(150),
           ),
         );
-        const loadedQuestions: ExamQuestion[] = qSnap.docs.map((d) => ({
+        let loadedQuestions: ExamQuestion[] = qSnap.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<ExamQuestion, 'id'>),
         }));
+
+        // Retrieve answer keys ONLY after submission and ONLY when allowReview !== false
+        if (hasCompletedSubmission && exam.allowReview !== false && idToken) {
+          const hasAnyStrippedKey = loadedQuestions.some(
+            (q) => q.type !== 'essay' && !q.correctAnswer,
+          );
+          if (hasAnyStrippedKey) {
+            try {
+              const revRes = await fetch(apiUrl(`/api/exam-sessions/${exam.id}/review`), {
+                headers: { Authorization: `Bearer ${idToken}` },
+              });
+              if (revRes.ok) {
+                const revData = (await revRes.json()) as { answerKeys?: ReviewKeyEntry[] };
+                if (Array.isArray(revData.answerKeys)) {
+                  loadedQuestions = mergeAnswerKeysIntoQuestions(
+                    loadedQuestions,
+                    revData.answerKeys,
+                  );
+                }
+              }
+            } catch {
+              // Ignore if review endpoint unavailable
+            }
+          }
+        }
 
         let activeSub: ExamSubmission;
         if (existingSub) {
@@ -131,6 +266,7 @@ export function ExamRoomView({
             totalScore: 0,
             maxScore: maxScore || exam.totalPoints || 10,
             teacherFeedback: '',
+            attemptNumber: serverAttemptNumber,
             startedAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -157,11 +293,14 @@ export function ExamRoomView({
           }
         }
 
-        // Compute remaining time from startedAt
-        const startedMillis =
-          (activeSub.startedAt as { toMillis?: () => number })?.toMillis?.() ?? Date.now();
-        const elapsedSec = Math.max(0, Math.floor((Date.now() - startedMillis) / 1000));
-        const remaining = Math.max(0, exam.durationMinutes * 60 - elapsedSec);
+        // Compute remaining time: prefer authoritative server timer
+        let remaining = serverRemainingSec;
+        if (remaining === null) {
+          const startedMillis =
+            (activeSub.startedAt as { toMillis?: () => number })?.toMillis?.() ?? Date.now();
+          const elapsedSec = Math.max(0, Math.floor((Date.now() - startedMillis) / 1000));
+          remaining = Math.max(0, exam.durationMinutes * 60 - elapsedSec);
+        }
 
         setQuestions(loadedQuestions);
         setSubmission(activeSub);
@@ -178,17 +317,39 @@ export function ExamRoomView({
       active = false;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [exam.id, exam.title, exam.subject, exam.classId, exam.teacherId, exam.durationMinutes, exam.totalPoints, exam.status, profile.uid, profile.displayName, submissionId, draftStorageKey]);
+  }, [
+    exam.id,
+    exam.title,
+    exam.subject,
+    exam.classId,
+    exam.teacherId,
+    exam.durationMinutes,
+    exam.totalPoints,
+    exam.status,
+    exam.allowReview,
+    exam.startAt,
+    exam.endAt,
+    exam.maxAttempts,
+    profile.uid,
+    profile.displayName,
+    submissionId,
+    draftStorageKey,
+  ]);
 
   const persistDraftToFirestore = useCallback(
     async (draftAnswers: Record<string, string>) => {
       if (!submission || submission.status !== 'in_progress') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setPendingOfflineSync(true);
+        return;
+      }
       setSavingDraft(true);
       try {
         await updateDoc(doc(db, 'submissions', submissionId), {
           answers: draftAnswers,
           updatedAt: serverTimestamp(),
         });
+        setPendingOfflineSync(false);
         setLastSavedAt(
           new Date().toLocaleTimeString('vi-VN', {
             hour: '2-digit',
@@ -197,13 +358,24 @@ export function ExamRoomView({
           }),
         );
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `submissions/${submissionId}`);
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setPendingOfflineSync(true);
+        } else {
+          handleFirestoreError(error, OperationType.UPDATE, `submissions/${submissionId}`);
+        }
       } finally {
         setSavingDraft(false);
       }
     },
     [submission, submissionId],
   );
+
+  // When back online and there are unsynced local changes, flush immediately
+  useEffect(() => {
+    if (isOnline && pendingOfflineSync && submission?.status === 'in_progress') {
+      persistDraftToFirestore(answersRef.current);
+    }
+  }, [isOnline, pendingOfflineSync, submission?.status, persistDraftToFirestore]);
 
   const handleAnswerChange = (questionId: string, value: string) => {
     if (!submission || submission.status !== 'in_progress') return;
@@ -215,27 +387,166 @@ export function ExamRoomView({
       // ignore storage quota errors
     }
 
+    if (!isOnline) {
+      setPendingOfflineSync(true);
+      return;
+    }
+
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
       persistDraftToFirestore(answersRef.current);
     }, 1500);
   };
 
+  const handleMultiChoiceToggle = (questionId: string, letter: string) => {
+    const currentList = normalizeChoiceLetters(answers[questionId] || '');
+    const exists = currentList.includes(letter);
+    const updated = exists
+      ? currentList.filter((item) => item !== letter)
+      : [...currentList, letter].sort();
+    handleAnswerChange(questionId, updated.join(','));
+  };
+
   const handleFinalSubmit = useCallback(async () => {
     if (!submission || submission.status !== 'in_progress' || submitting) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
 
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSubmitError(
+        'Mất kết nối mạng. Bài làm đang được giữ an toàn trên máy; vui lòng giữ nguyên trang và bấm Nộp bài lại khi có Internet.',
+      );
+      setPendingOfflineSync(true);
+      return;
+    }
+
     setSubmitting(true);
+    setSubmitError('');
     try {
       const currentAnswers = answersRef.current;
-      const graded = calculateAutoScore(questions, currentAnswers);
-      const nextStatus = graded.hasEssay ? 'submitted' : 'graded';
+      const hasInlineAnswerKeys = questions.some(
+        (q) => q.type !== 'essay' && Boolean(q.correctAnswer && q.correctAnswer.trim()),
+      );
+      const isAllEssay = questions.length > 0 && questions.every((q) => q.type === 'essay');
+      const requiresServerVault = !hasInlineAnswerKeys && !isAllEssay;
+
+      let autoScore = 0;
+      let hasEssay = questions.some((q) => q.type === 'essay');
+      let updatedQuestions = questions;
+      let gradedByServer = false;
+
+      const idToken = await auth.currentUser?.getIdToken().catch(() => '');
+      if (!idToken && requiresServerVault) {
+        setSubmitError(
+          'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng tải lại trang và đăng nhập lại trước khi nộp bài.',
+        );
+        setConfirmSubmit(false);
+        return;
+      }
+
+      if (idToken) {
+        let res: Response;
+        try {
+          res = await fetch(apiUrl('/api/exam-sessions/submit'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              examId: exam.id,
+              answers: currentAnswers,
+            }),
+          });
+        } catch {
+          if (requiresServerVault) {
+            setSubmitError(
+              'Không thể kết nối máy chủ chấm điểm để nộp bài. Bài làm vẫn được giữ an toàn trên máy; vui lòng thử lại.',
+            );
+            setConfirmSubmit(false);
+            return;
+          }
+          res = new Response(JSON.stringify({ error: 'EXAM_VAULT_NOT_FOUND' }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+
+        if (res.status === 409) {
+          const conflictData = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            alreadySubmitted?: boolean;
+          };
+          if (conflictData.alreadySubmitted) {
+            const existingSnap = await getDoc(doc(db, 'submissions', submissionId));
+            if (existingSnap.exists()) {
+              const existingData = existingSnap.data() as Omit<ExamSubmission, 'id'>;
+              if (existingData.status !== 'in_progress') {
+                setSubmission({ id: existingSnap.id, ...existingData });
+                setConfirmSubmit(false);
+                await onSubmitted();
+                return;
+              }
+            }
+            setSubmitError(
+              conflictData.error ||
+                'Bài làm của bạn đã được nộp và ghi nhận trên máy chủ trước đó.',
+            );
+            setConfirmSubmit(false);
+            return;
+          }
+        }
+
+        if (res.ok) {
+          const data = (await res.json()) as {
+            gradedByServer?: boolean;
+            autoScore?: number;
+            hasEssay?: boolean;
+            answerKeys?: ReviewKeyEntry[];
+          };
+          if (data.gradedByServer) {
+            gradedByServer = true;
+            autoScore = Number(data.autoScore) || 0;
+            hasEssay = Boolean(data.hasEssay);
+            if (Array.isArray(data.answerKeys)) {
+              updatedQuestions = mergeAnswerKeysIntoQuestions(questions, data.answerKeys);
+            }
+          }
+        } else {
+          const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+          const allowLegacyFallback =
+            res.status === 404 &&
+            errPayload.error === 'EXAM_VAULT_NOT_FOUND' &&
+            (hasInlineAnswerKeys || isAllEssay);
+          if (!allowLegacyFallback) {
+            setSubmitError(
+              errPayload.error === 'EXAM_VAULT_NOT_FOUND'
+                ? 'Không tìm thấy khóa đáp án trên máy chủ cho đề thi này. Vui lòng báo giáo viên kiểm tra lại đề thi trước khi nộp.'
+                : errPayload.error || 'Không thể xác nhận nộp bài với máy chủ. Vui lòng thử lại.',
+            );
+            setConfirmSubmit(false);
+            return;
+          }
+        }
+      }
+
+      if (!gradedByServer) {
+        if (requiresServerVault) {
+          setSubmitError('Không thể hoàn tất chấm điểm trên máy chủ. Vui lòng thử nộp lại.');
+          setConfirmSubmit(false);
+          return;
+        }
+        const localGraded = calculateAutoScore(questions, currentAnswers);
+        autoScore = localGraded.autoScore;
+        hasEssay = localGraded.hasEssay;
+      }
+
+      const nextStatus = hasEssay ? 'submitted' : 'graded';
 
       await updateDoc(doc(db, 'submissions', submissionId), {
         answers: currentAnswers,
         status: nextStatus,
-        autoScore: graded.autoScore,
-        totalScore: graded.autoScore,
+        autoScore,
+        totalScore: autoScore,
         submittedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -247,6 +558,7 @@ export function ExamRoomView({
       }
 
       const refreshed = await getDoc(doc(db, 'submissions', submissionId));
+      setQuestions(updatedQuestions);
       setSubmission({
         id: refreshed.id,
         ...(refreshed.data() as Omit<ExamSubmission, 'id'>),
@@ -258,7 +570,7 @@ export function ExamRoomView({
     } finally {
       setSubmitting(false);
     }
-  }, [submission, submitting, questions, submissionId, draftStorageKey, onSubmitted]);
+  }, [submission, submitting, questions, exam.id, submissionId, draftStorageKey, onSubmitted]);
 
   // Countdown timer
   useEffect(() => {
@@ -314,6 +626,23 @@ export function ExamRoomView({
     );
   }
 
+  if (scheduleBlockedMsg) {
+    return (
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+        <p className="text-sm text-amber-700 dark:text-amber-300 font-medium">
+          {scheduleBlockedMsg}
+        </p>
+        <button
+          type="button"
+          onClick={onExit}
+          className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
+        >
+          Quay lại danh sách kỳ thi
+        </button>
+      </div>
+    );
+  }
+
   if (!submission || questions.length === 0) {
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
@@ -348,22 +677,6 @@ export function ExamRoomView({
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Quay lại danh sách kỳ thi</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onAskTutor(
-                canViewResults
-                  ? `Tôi vừa hoàn thành bài thi "${exam.title}" (${exam.subject}) với điểm ${submission.totalScore}/${submission.maxScore}. Hãy giúp tôi ôn tập các phần kiến thức trọng tâm của môn này.`
-                  : `Tôi vừa hoàn thành bài thi "${exam.title}" (${exam.subject}). Hãy giúp tôi ôn tập các phần kiến thức trọng tâm của môn này.`,
-                exam.subject,
-              )
-            }
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Hỏi Gia sư AI về bài thi</span>
           </button>
         </div>
 
@@ -452,25 +765,18 @@ export function ExamRoomView({
                         </span>
                       </span>
                     )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onAskTutor(
-                          canViewResults
-                            ? `Hãy giải thích chi tiết câu hỏi sau và chỉ ra cách làm đúng:\nĐề bài: ${q.content}\nPhương án: ${q.options.join(' | ')}\nĐáp án của tôi: ${stuAns || '(Bỏ trống)'}\nĐáp án chuẩn: ${q.correctAnswer}`
-                            : `Hãy giúp tôi hiểu kiến thức liên quan đến câu hỏi sau:\nĐề bài: ${q.content}\nPhương án: ${q.options.join(' | ')}\nBài làm của tôi: ${stuAns || '(Bỏ trống)'}`,
-                          exam.subject,
-                        )
-                      }
-                      className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
-                    >
-                      Hỏi Gia sư AI
-                    </button>
                   </div>
                 </div>
 
+                {q.sharedPassage && (
+                  <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 space-y-1">
+                    <p className="font-semibold text-slate-900 dark:text-white">Đoạn văn / Ngữ liệu chung:</p>
+                    <MathText text={q.sharedPassage} />
+                  </div>
+                )}
+
                 <div className="text-sm text-slate-900 dark:text-white">
-                  <MathText text={q.content} />
+                  <MathText text={q.content} images={q.images} />
                 </div>
 
                 <div className={`grid grid-cols-1 ${canViewResults ? 'sm:grid-cols-2' : ''} gap-3 text-xs`}>
@@ -510,9 +816,40 @@ export function ExamRoomView({
   const currentQ = questions[currentIdx];
   const currentAns = answers[currentQ.id] || '';
   const answeredCount = questions.filter((q) => (answers[q.id] || '').trim() !== '').length;
+  const multiSelectedLetters =
+    currentQ.type === 'multi_choice' ? normalizeChoiceLetters(currentAns) : [];
 
   return (
     <div className="space-y-6">
+      {/* Offline / Reconnect Warning */}
+      {(!isOnline || pendingOfflineSync) && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-200">
+          <div className="flex items-center gap-2">
+            {isOnline ? <Wifi className="w-4 h-4 shrink-0" /> : <WifiOff className="w-4 h-4 shrink-0" />}
+            <span>
+              {!isOnline
+                ? 'Mất kết nối mạng! Câu trả lời đang được lưu tạm trên trình duyệt và sẽ tự động đồng bộ khi có mạng.'
+                : 'Đang đồng bộ bài làm lên máy chủ...'}
+            </span>
+          </div>
+          {isOnline && (
+            <button
+              type="button"
+              onClick={() => persistDraftToFirestore(answersRef.current)}
+              className="px-2.5 py-1 rounded bg-amber-600 text-white font-medium shrink-0"
+            >
+              Đồng bộ ngay
+            </button>
+          )}
+        </div>
+      )}
+
+      {submitError && (
+        <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl px-4 py-3 text-xs text-red-700 dark:text-red-300">
+          {submitError}
+        </div>
+      )}
+
       {/* Top Exam Sticky Bar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
@@ -526,9 +863,11 @@ export function ExamRoomView({
             </span>
             {savingDraft
               ? ' · Đang lưu nháp...'
-              : lastSavedAt
-                ? ` · Đã lưu lúc ${lastSavedAt}`
-                : ''}
+              : pendingOfflineSync
+                ? ' · Đang chờ kết nối mạng'
+                : lastSavedAt
+                  ? ` · Đã lưu lúc ${lastSavedAt}`
+                  : ''}
           </p>
         </div>
 
@@ -620,11 +959,20 @@ export function ExamRoomView({
             </button>
           </div>
 
+          {currentQ.sharedPassage && (
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5 text-sm text-slate-700 dark:text-slate-200">
+              <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
+                Ngữ liệu / Đoạn đọc hiểu chung
+              </p>
+              <MathText text={currentQ.sharedPassage} />
+            </div>
+          )}
+
           <div className="text-base text-slate-900 dark:text-white leading-relaxed">
-            <MathText text={currentQ.content} />
+            <MathText text={currentQ.content} images={currentQ.images} />
           </div>
 
-          {/* Question Type Input */}
+          {/* Multiple Choice (Single Answer) */}
           {currentQ.type === 'multiple_choice' && (
             <div className="space-y-2.5">
               {currentQ.options.map((opt, idx) => {
@@ -651,7 +999,7 @@ export function ExamRoomView({
                       {letter}
                     </span>
                     <div className="flex-1 text-sm">
-                      <MathText text={opt.replace(/^[A-D][.)]\s*/i, '')} />
+                      <MathText text={opt.replace(/^[A-H][.)]\s*/i, '')} />
                     </div>
                   </button>
                 );
@@ -659,9 +1007,45 @@ export function ExamRoomView({
             </div>
           )}
 
+          {/* Multi Choice (Multiple Correct Answers) */}
+          {currentQ.type === 'multi_choice' && (
+            <div className="space-y-2.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Có thể chọn nhiều phương án đúng.
+              </p>
+              {currentQ.options.map((opt, idx) => {
+                const letter = String.fromCharCode(65 + idx);
+                const selected = multiSelectedLetters.includes(letter);
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => handleMultiChoiceToggle(currentQ.id, letter)}
+                    className={`w-full text-left p-4 rounded-xl border transition-colors flex items-start gap-3 ${
+                      selected
+                        ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40 text-slate-900 dark:text-white'
+                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
+                  >
+                    <span className="mt-0.5 text-indigo-600 dark:text-indigo-400 shrink-0">
+                      {selected ? <CheckSquare className="w-5 h-5" /> : <Square className="w-5 h-5 text-slate-400" />}
+                    </span>
+                    <span className="text-xs font-bold mt-0.5 text-slate-600 dark:text-slate-300 shrink-0">
+                      {letter}.
+                    </span>
+                    <div className="flex-1 text-sm">
+                      <MathText text={opt.replace(/^[A-H][.)]\s*/i, '')} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* True / False (single or multi-statement) */}
           {currentQ.type === 'true_false' && (
             <div className="space-y-3">
-              {currentQ.correctAnswer.includes(',') || currentQ.options.length > 2 ? (
+              {isMultiStatementTrueFalse(currentQ) ? (
                 <div className="space-y-2.5">
                   {currentQ.options.map((stmt, sIdx) => {
                     const currentParts = currentAns.split(',');

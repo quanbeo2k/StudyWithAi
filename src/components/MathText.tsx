@@ -78,6 +78,20 @@ function renderInlineSegments(text: string, keyPrefix: string): React.ReactNode[
   return nodes;
 }
 
+export function isSafeExamImageUrl(url: string): boolean {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return false;
+  if (/^\/uploads\/exam-images\/[a-zA-Z0-9._-]+$/.test(trimmed)) {
+    return !trimmed.includes('..');
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function parseTableRows(lines: string[]): { headers: string[]; rows: string[][] } | null {
   if (lines.length < 2) return null;
   const splitRow = (line: string) =>
@@ -99,18 +113,44 @@ function parseTableRows(lines: string[]): { headers: string[]; rows: string[][] 
 
 interface MathTextProps {
   text: string;
+  images?: string[];
   className?: string;
 }
 
-export function MathText({ text, className = '' }: MathTextProps) {
-  if (!text) return null;
+export function MathText({ text, images, className = '' }: MathTextProps) {
+  const validImages = Array.isArray(images) ? images.filter(isSafeExamImageUrl) : [];
+  if (!text && validImages.length === 0) return null;
 
-  const lines = text.split('\n');
+  const lines = (text || '').split('\n');
   const blocks: React.ReactNode[] = [];
+  const inlineImageUrls = new Set<string>();
   let i = 0;
 
   while (i < lines.length) {
     const line = lines[i];
+
+    // Check for standalone Markdown image line ![alt](url) or [IMAGE:url]
+    const mdImgMatch = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    const tagImgMatch = line.trim().match(/^\[IMAGE:([^\]]+)\]$/);
+    if (mdImgMatch || tagImgMatch) {
+      const alt = mdImgMatch ? mdImgMatch[1] || 'Hình minh họa đề thi' : 'Hình minh họa đề thi';
+      const src = (mdImgMatch ? mdImgMatch[2] : tagImgMatch![1]).trim();
+      if (isSafeExamImageUrl(src)) {
+        inlineImageUrls.add(src);
+        blocks.push(
+          <div key={`img-${blocks.length}`} className="my-2">
+            <img
+              src={src}
+              alt={alt}
+              loading="lazy"
+              className="max-h-80 w-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white object-contain"
+            />
+          </div>,
+        );
+      }
+      i++;
+      continue;
+    }
 
     // Check for multi-line $$ ... $$ block
     if (line.trim().startsWith('$$') && !line.trim().slice(2).includes('$$')) {
@@ -171,7 +211,6 @@ export function MathText({ text, className = '' }: MathTextProps) {
         );
         continue;
       } else {
-        // Fallback as normal lines if not valid separator
         for (const tl of tableLines) {
           blocks.push(
             <p key={`p-${blocks.length}`} className="leading-relaxed">
@@ -197,5 +236,24 @@ export function MathText({ text, className = '' }: MathTextProps) {
     i++;
   }
 
-  return <div className={`space-y-1 break-words ${className}`}>{blocks}</div>;
+  const extraImages = validImages.filter((src) => !inlineImageUrls.has(src));
+
+  return (
+    <div className={`space-y-1 break-words ${className}`}>
+      {blocks}
+      {extraImages.length > 0 && (
+        <div className="flex flex-wrap gap-3 pt-2">
+          {extraImages.map((src, idx) => (
+            <img
+              key={`${src}-${idx}`}
+              src={src}
+              alt={`Hình minh họa ${idx + 1}`}
+              loading="lazy"
+              className="max-h-72 w-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white object-contain"
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

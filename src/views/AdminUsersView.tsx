@@ -9,7 +9,7 @@ import {
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { Search, ShieldCheck } from 'lucide-react';
+import { Check, Edit3, Info, Search, ShieldCheck, X } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { UserProfile, UserRole, UserWithEmail } from '../types/study';
 import { ROLE_LABELS } from '../types/study';
@@ -24,6 +24,8 @@ export function AdminUsersView({ currentAdmin }: AdminUsersViewProps) {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
+  const [editingUid, setEditingUid] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
   const [notice, setNotice] = useState('');
 
   const loadUsers = async () => {
@@ -56,6 +58,29 @@ export function AdminUsersView({ currentAdmin }: AdminUsersViewProps) {
   useEffect(() => {
     loadUsers();
   }, []);
+
+  const handleSaveDisplayName = async (target: UserWithEmail) => {
+    const trimmed = editingName.trim().slice(0, 100);
+    if (!trimmed) return;
+    setUpdatingUid(target.uid);
+    setNotice('');
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', target.uid), {
+        displayName: trimmed,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setEditingUid(null);
+      setEditingName('');
+      setNotice(`Đã đổi tên hiển thị thành "${trimmed}".`);
+      await loadUsers();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${target.uid}`);
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
 
   const handleUpdateRole = async (target: UserWithEmail, nextRole: UserRole) => {
     setUpdatingUid(target.uid);
@@ -132,13 +157,20 @@ export function AdminUsersView({ currentAdmin }: AdminUsersViewProps) {
             Quản trị người dùng &amp; Phân quyền
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Cấp quyền Giáo viên, Quản trị viên hoặc kiểm soát trạng thái hoạt động của từng tài khoản.
+            Cập nhật họ tên, cấp quyền Giáo viên / Quản trị viên hoặc khóa/mở tài khoản.
           </p>
         </div>
         <div className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
           <ShieldCheck className="w-4 h-4 text-indigo-600" />
           <span>Tổng cộng {users.length} tài khoản</span>
         </div>
+      </div>
+
+      <div className="bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-start gap-3 text-xs text-slate-600 dark:text-slate-300">
+        <Info className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+        <p>
+          Người dùng mới đăng nhập bằng Google / đăng ký qua màn hình xác thực Firebase Auth sẽ mặc định có vai trò <strong>Học sinh</strong>. Tại đây Admin có thể sửa tên hiển thị, nâng quyền lên <strong>Giáo viên</strong> hoặc <strong>Quản trị viên</strong> và khóa/mở khóa tài khoản.
+        </p>
       </div>
 
       {notice && (
@@ -190,10 +222,58 @@ export function AdminUsersView({ currentAdmin }: AdminUsersViewProps) {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filtered.map((u) => {
                   const isSelf = u.uid === currentAdmin.uid;
+                  const isEditing = editingUid === u.uid;
                   return (
                     <tr key={u.uid} className="h-12">
                       <td className="py-2 pr-4 font-medium text-slate-900 dark:text-white">
-                        {u.displayName} {isSelf ? '(Bạn)' : ''}
+                        {isEditing ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={editingName}
+                              onChange={(e) => setEditingName(e.target.value)}
+                              maxLength={100}
+                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs w-44"
+                            />
+                            <button
+                              type="button"
+                              disabled={updatingUid === u.uid || !editingName.trim()}
+                              onClick={() => handleSaveDisplayName(u)}
+                              className="p-1 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded"
+                              title="Lưu tên"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUid(null);
+                                setEditingName('');
+                              }}
+                              className="p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded"
+                              title="Hủy"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-2">
+                            <span>
+                              {u.displayName} {isSelf ? '(Bạn)' : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUid(u.uid);
+                                setEditingName(u.displayName);
+                              }}
+                              className="text-slate-400 hover:text-indigo-600"
+                              title="Sửa tên hiển thị"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                       <td className="py-2 pr-4 text-xs text-slate-500 dark:text-slate-400">
                         {u.email || '—'}

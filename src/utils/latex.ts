@@ -224,12 +224,21 @@ function normalizeAnswerComparison(value: string): string {
     .replace(/,/g, '.');
 }
 
+export function normalizeChoiceLetters(value: string): string[] {
+  const tokens = value
+    .toUpperCase()
+    .split(/[,;|/\s]+/)
+    .map((t) => t.trim().replace(/[^A-H]/g, ''))
+    .filter((t) => /^[A-H]$/.test(t));
+  return Array.from(new Set(tokens)).sort();
+}
+
 /**
- * Deterministic auto-grader for objective questions (multiple_choice, true_false, fill_blank).
- * Essays return 0 autoScore and await teacher/AI grading.
+ * Deterministic auto-grader for objective questions (multiple_choice, multi_choice, true_false, fill_blank).
+ * Essays return 0 autoScore and await manual teacher grading.
  */
 export function calculateAutoScore(
-  questions: ExamQuestion[],
+  questions: Array<Pick<ExamQuestion, 'id' | 'type' | 'correctAnswer' | 'points'>>,
   answers: Record<string, string>,
 ): {
   autoScore: number;
@@ -268,6 +277,14 @@ export function calculateAutoScore(
       const eNorm = expectedAns.toUpperCase().charAt(0);
       isCorrect = sNorm === eNorm || normalizeAnswerComparison(studentAns) === normalizeAnswerComparison(expectedAns);
       earned = isCorrect ? pts : 0;
+    } else if (q.type === 'multi_choice') {
+      const sSet = normalizeChoiceLetters(studentAns);
+      const eSet = normalizeChoiceLetters(expectedAns);
+      isCorrect =
+        eSet.length > 0 &&
+        sSet.length === eSet.length &&
+        eSet.every((letter, idx) => sSet[idx] === letter);
+      earned = isCorrect ? pts : 0;
     } else if (q.type === 'true_false') {
       // Supports either single ("Đúng"/"Sai" or "T"/"F") OR multi-statement ("Đ,S,Đ,S")
       if (expectedAns.includes(',')) {
@@ -279,7 +296,6 @@ export function calculateAutoScore(
             matches++;
           }
         }
-        // Vietnamese 2025 scoring rule for 4-statement T/F or proportional
         if (expectedParts.length === 4) {
           const ratio = matches === 4 ? 1 : matches === 3 ? 0.5 : matches === 2 ? 0.25 : matches === 1 ? 0.1 : 0;
           earned = Math.round(pts * ratio * 100) / 100;
@@ -299,7 +315,6 @@ export function calculateAutoScore(
         earned = isCorrect ? pts : 0;
       }
     } else if (q.type === 'fill_blank') {
-      // Support multiple accepted variants separated by | or ;
       const accepted = expectedAns.split(/\||;/).map(normalizeAnswerComparison).filter(Boolean);
       const studentNorm = normalizeAnswerComparison(studentAns);
       isCorrect = accepted.includes(studentNorm);

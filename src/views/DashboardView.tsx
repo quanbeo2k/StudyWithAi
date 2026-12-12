@@ -8,7 +8,6 @@ import {
   FileUp,
   GraduationCap,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import type {
   AppSection,
@@ -93,7 +92,7 @@ export function DashboardView({
         },
         {
           title: 'Chấm bài & Duyệt điểm',
-          desc: 'Xem bài nộp học sinh và nhận gợi ý chấm tự luận từ Gemini AI.',
+          desc: 'Xem điểm chấm tự động và chấm, nhận xét phần bài làm tự luận của học sinh.',
           icon: ClipboardCheck,
           section: 'grading' as AppSection,
         },
@@ -116,10 +115,10 @@ export function DashboardView({
           section: 'classes' as AppSection,
         },
         {
-          title: 'Hỏi Gia sư AI',
-          desc: 'Giải đáp bài tập từng bước theo chương trình phổ thông kèm công thức LaTeX.',
-          icon: Sparkles,
-          section: 'ai_tutor' as AppSection,
+          title: 'Kỳ thi trực tuyến',
+          desc: 'Vào phòng thi làm bài trực tuyến, lưu nháp tự động và xem kết quả sau khi nộp.',
+          icon: GraduationCap,
+          section: 'exams' as AppSection,
         },
         {
           title: 'Lịch sử & Phân tích điểm',
@@ -143,7 +142,7 @@ export function DashboardView({
           <p className="text-sm text-slate-600 dark:text-slate-300">
             {isTeacherOrAdmin
               ? 'Quản lý lớp học, nhập đề thi bằng AI và theo dõi tiến độ học sinh tại một nơi.'
-              : 'Theo dõi lịch thi sắp tới, hoàn thành bài tập và ôn luyện cùng Gia sư AI.'}
+              : 'Theo dõi lịch thi sắp tới, hoàn thành bài tập và xem lại kết quả thi của bạn.'}
           </p>
         </div>
 

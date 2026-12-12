@@ -9,21 +9,15 @@ import {
   serverTimestamp,
   updateDoc,
 } from 'firebase/firestore';
-import { CheckCircle2, ClipboardCheck, Sparkles } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardCheck } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { MathText } from '../components/MathText';
+import { apiUrl } from '../utils/api';
 import type { ExamQuestion, ExamSubmission } from '../types/study';
 
 interface GradingQueueViewProps {
   submissions: ExamSubmission[];
   onRefresh: () => Promise<void>;
-}
-
-interface AiEssaySuggestion {
-  suggestedScore: number;
-  feedback: string;
-  strengths: string[];
-  improvements: string[];
 }
 
 export function GradingQueueView({ submissions, onRefresh }: GradingQueueViewProps) {
@@ -35,10 +29,13 @@ export function GradingQueueView({ submissions, onRefresh }: GradingQueueViewPro
   const [essayScoreInput, setEssayScoreInput] = useState('0');
   const [teacherFeedback, setTeacherFeedback] = useState('');
   const [saving, setSaving] = useState(false);
-  const [aiLoadingId, setAiLoadingId] = useState<string | null>(null);
-  const [aiSuggestions, setAiSuggestions] = useState<Record<string, AiEssaySuggestion>>({});
   const [notice, setNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [serverResult, setServerResult] = useState<{
+    autoScore: number;
+    maxScore: number;
+    lateSeconds: number;
+  } | null>(null);
 
   const visibleSubmissions = submissions.filter((s) => {
     if (s.status === 'in_progress') return false;
@@ -50,68 +47,61 @@ export function GradingQueueView({ submissions, onRefresh }: GradingQueueViewPro
     setSelectedSub(sub);
     setEssayScoreInput(String(sub.essayScore ?? 0));
     setTeacherFeedback(sub.teacherFeedback ?? '');
-    setAiSuggestions({});
     setNotice('');
     setErrorMsg('');
+    setServerResult(null);
     setLoadingQuestions(true);
 
     try {
-      const snap = await getDocs(
-        query(
-          collection(db, 'exams', sub.examId, 'questions'),
-          orderBy('orderIndex', 'asc'),
-          limit(150),
+      const token = await auth.currentUser?.getIdToken().catch(() => '');
+      const [snap, serverRes] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'exams', sub.examId, 'questions'),
+            orderBy('orderIndex', 'asc'),
+            limit(150),
+          ),
         ),
-      );
+        token
+          ? fetch(apiUrl(`/api/exams/${sub.examId}/server-results`), {
+              headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
       setQuestions(
         snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamQuestion, 'id'>) })),
       );
+
+      if (serverRes && serverRes.ok) {
+        const data = (await serverRes.json().catch(() => ({}))) as {
+          results?: Array<{
+            studentId: string;
+            attemptNumber: number;
+            autoScore: number;
+            maxScore: number;
+            lateSeconds: number;
+          }>;
+        };
+        const studentMatches = (data.results || []).filter(
+          (r) => r.studentId === sub.studentId,
+        );
+        const matched =
+          studentMatches.find((r) => r.attemptNumber === (sub.attemptNumber || 1)) ||
+          studentMatches[studentMatches.length - 1];
+        if (matched) {
+          setServerResult({
+            autoScore: Number(matched.autoScore) || 0,
+            maxScore: Number(matched.maxScore) || 0,
+            lateSeconds: Number(matched.lateSeconds) || 0,
+          });
+        }
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, `exams/${sub.examId}/questions`);
     } finally {
       setLoadingQuestions(false);
     }
-  };
-
-  const handleRequestAiSuggestion = async (q: ExamQuestion) => {
-    if (!selectedSub) return;
-    setAiLoadingId(q.id);
-    setErrorMsg('');
-    try {
-      const token = await auth.currentUser?.getIdToken();
-      if (!token) throw new Error('Phiên đăng nhập không hợp lệ.');
-
-      const res = await fetch('/api/ai/grade-essay', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          questionContent: q.content,
-          rubricOrAnswer: q.correctAnswer,
-          maxPoints: q.points,
-          studentAnswer: selectedSub.answers?.[q.id] || '',
-          subject: selectedSub.subject,
-        }),
-      });
-      const data = (await res.json()) as AiEssaySuggestion & { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Không thể lấy gợi ý từ AI.');
-
-      setAiSuggestions((prev) => ({ ...prev, [q.id]: data }));
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi kết nối AI chấm bài.');
-    } finally {
-      setAiLoadingId(null);
-    }
-  };
-
-  const applyAiSuggestion = (suggestion: AiEssaySuggestion) => {
-    setEssayScoreInput(String(suggestion.suggestedScore));
-    setTeacherFeedback((prev) => {
-      const prefix = prev.trim() ? `${prev.trim()}\n\n` : '';
-      return `${prefix}${suggestion.feedback}`;
-    });
   };
 
   const handleSaveGrade = async (e: React.FormEvent) => {
@@ -122,7 +112,8 @@ export function GradingQueueView({ submissions, onRefresh }: GradingQueueViewPro
     setErrorMsg('');
 
     const essayPts = Math.max(0, Number(essayScoreInput) || 0);
-    const totalScore = Math.round((selectedSub.autoScore + essayPts) * 100) / 100;
+    const verifiedAutoScore = serverResult ? serverResult.autoScore : selectedSub.autoScore;
+    const totalScore = Math.round((verifiedAutoScore + essayPts) * 100) / 100;
 
     try {
       await updateDoc(doc(db, 'submissions', selectedSub.id), {
@@ -164,7 +155,7 @@ export function GradingQueueView({ submissions, onRefresh }: GradingQueueViewPro
             Chấm bài &amp; Duyệt điểm
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Xem điểm trắc nghiệm tự động và dùng Gemini AI gợi ý chấm điểm, nhận xét bài tự luận.
+            Xem điểm phần chấm tự động và trực tiếp chấm, nhận xét các câu tự luận của học sinh.
           </p>
         </div>
 
@@ -273,10 +264,24 @@ export function GradingQueueView({ submissions, onRefresh }: GradingQueueViewPro
                     {selectedSub.studentName} — {selectedSub.examTitle}
                   </h3>
                   <p className="text-xs text-slate-500 tabular-nums">
-                    Điểm tự động (khách quan): <strong>{selectedSub.autoScore}</strong> · Điểm tự luận tối đa: <strong>{maxEssayPoints}</strong>
+                    Điểm tự động (khách quan):{' '}
+                    <strong>{serverResult ? serverResult.autoScore : selectedSub.autoScore}</strong>
+                    {' · '}Điểm tự luận tối đa: <strong>{maxEssayPoints}</strong>
                   </p>
                 </div>
               </div>
+
+              {serverResult && Math.abs(serverResult.autoScore - selectedSub.autoScore) > 0.01 && (
+                <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Phát hiện chênh lệch điểm chấm tự động</p>
+                    <p className="mt-0.5 tabular-nums">
+                      Điểm máy chủ xác thực: <strong>{serverResult.autoScore}</strong> · Điểm ghi trên Firestore: <strong>{selectedSub.autoScore}</strong>. Khi lưu bài, tổng điểm sẽ tính theo điểm xác thực của máy chủ.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {essayQuestions.length === 0 ? (
                 <p className="text-xs text-slate-500">
@@ -284,61 +289,27 @@ export function GradingQueueView({ submissions, onRefresh }: GradingQueueViewPro
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {essayQuestions.map((q, idx) => {
-                    const suggestion = aiSuggestions[q.id];
-                    return (
-                      <div
-                        key={q.id}
-                        className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="font-semibold text-indigo-600 dark:text-indigo-400">
-                            Câu tự luận {idx + 1} ({q.points} điểm)
-                          </span>
-                          <button
-                            type="button"
-                            disabled={aiLoadingId === q.id}
-                            onClick={() => handleRequestAiSuggestion(q)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-medium hover:bg-indigo-100 dark:hover:bg-indigo-900/60 disabled:opacity-50"
-                          >
-                            <Sparkles className="w-3.5 h-3.5" />
-                            <span>
-                              {aiLoadingId === q.id ? 'AI đang phân tích...' : 'Gợi ý chấm bằng AI Gemini'}
-                            </span>
-                          </button>
-                        </div>
-
-                        <div className="text-sm text-slate-900 dark:text-white">
-                          <MathText text={q.content} />
-                        </div>
-
-                        <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm">
-                          <p className="text-[11px] text-slate-500 mb-1">Bài làm học sinh:</p>
-                          <MathText text={selectedSub.answers?.[q.id] || '(Bỏ trống)'} />
-                        </div>
-
-                        {suggestion && (
-                          <div className="p-3.5 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900 space-y-2 text-xs">
-                            <div className="flex items-center justify-between">
-                              <span className="font-semibold text-indigo-800 dark:text-indigo-300">
-                                Điểm AI đề xuất: {suggestion.suggestedScore} / {q.points}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => applyAiSuggestion(suggestion)}
-                                className="px-2.5 py-1 rounded bg-indigo-600 text-white font-medium hover:bg-indigo-700"
-                              >
-                                Áp dụng gợi ý này
-                              </button>
-                            </div>
-                            <div className="text-slate-700 dark:text-slate-200">
-                              <MathText text={suggestion.feedback} />
-                            </div>
-                          </div>
-                        )}
+                  {essayQuestions.map((q, idx) => (
+                    <div
+                      key={q.id}
+                      className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                          Câu tự luận {idx + 1} ({q.points} điểm)
+                        </span>
                       </div>
-                    );
-                  })}
+
+                      <div className="text-sm text-slate-900 dark:text-white">
+                        <MathText text={q.content} images={q.images} />
+                      </div>
+
+                      <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm">
+                        <p className="text-[11px] text-slate-500 mb-1">Bài làm học sinh:</p>
+                        <MathText text={selectedSub.answers?.[q.id] || '(Bỏ trống)'} />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
 

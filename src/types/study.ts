@@ -1,8 +1,15 @@
 export type UserRole = 'admin' | 'teacher' | 'student';
 
-export type QuestionType = 'multiple_choice' | 'true_false' | 'fill_blank' | 'essay';
+export type QuestionType =
+  | 'multiple_choice'
+  | 'multi_choice'
+  | 'true_false'
+  | 'fill_blank'
+  | 'essay';
 
 export type DifficultyLevel = 'nhan_biet' | 'thong_hieu' | 'van_dung' | 'van_dung_cao';
+
+export type ImportQualityStatus = 'normalized' | 'needs_review' | 'error';
 
 export interface UserProfile {
   uid: string;
@@ -62,6 +69,9 @@ export interface QuestionItem {
   explanation: string;
   points: number;
   latexValid: boolean;
+  images?: string[];
+  sharedPassage?: string;
+  passageId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -81,6 +91,9 @@ export interface Exam {
   totalPoints: number;
   sourceType: 'manual' | 'ai_import';
   allowReview?: boolean;
+  startAt?: string;
+  endAt?: string;
+  maxAttempts?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -97,6 +110,18 @@ export interface ExamQuestion {
   explanation: string;
   points: number;
   latexValid: boolean;
+  images?: string[];
+  sharedPassage?: string;
+  passageId?: string;
+}
+
+export interface ExamAnswerKeyEntry {
+  questionId: string;
+  orderIndex: number;
+  type: QuestionType;
+  correctAnswer: string;
+  explanation: string;
+  points: number;
 }
 
 export interface LatexValidationIssue {
@@ -118,6 +143,13 @@ export interface ImportedQuestionDraft {
   points: number;
   warnings: string[];
   latexValid: boolean;
+  images?: string[];
+  sharedPassage?: string;
+  passageId?: string;
+  confidence?: number;
+  needsReview?: boolean;
+  reviewReason?: string | null;
+  qualityStatus?: ImportQualityStatus;
 }
 
 export interface ImportAnalysisResult {
@@ -127,9 +159,11 @@ export interface ImportAnalysisResult {
   originalHtml?: string;
   detectedTitle: string;
   detectedSubject: string;
+  extractedImages?: string[];
   questions: ImportedQuestionDraft[];
   warningCount: number;
   errorCount: number;
+  needsReviewCount?: number;
 }
 
 export interface ImportDraftRecord {
@@ -193,27 +227,10 @@ export interface ExamSubmission {
   totalScore: number;
   maxScore: number;
   teacherFeedback: string;
+  attemptNumber?: number;
   startedAt?: unknown;
   submittedAt?: unknown;
   updatedAt?: unknown;
-}
-
-export interface TutorSession {
-  id: string;
-  userId: string;
-  title: string;
-  subject: string;
-  createdAt?: unknown;
-  updatedAt?: unknown;
-}
-
-export interface TutorMessage {
-  id: string;
-  sessionId: string;
-  userId: string;
-  sender: 'user' | 'assistant';
-  content: string;
-  createdAt?: unknown;
 }
 
 export type AppSection =
@@ -225,12 +242,12 @@ export type AppSection =
   | 'ai_importer'
   | 'grading'
   | 'analytics'
-  | 'ai_tutor'
   | 'admin_users'
   | 'exam_room';
 
 export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
-  multiple_choice: 'Trắc nghiệm',
+  multiple_choice: 'Trắc nghiệm (1 đáp án)',
+  multi_choice: 'Trắc nghiệm (nhiều đáp án)',
   true_false: 'Đúng / Sai',
   fill_blank: 'Điền khuyết',
   essay: 'Tự luận',

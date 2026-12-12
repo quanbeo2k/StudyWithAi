@@ -45,7 +45,10 @@ export function QuestionBankView({ profile, questions, onRefresh }: QuestionBank
     () =>
       validateQuestionLatex({
         content,
-        options: type === 'multiple_choice' || type === 'true_false' ? options : [],
+        options:
+          type === 'multiple_choice' || type === 'multi_choice' || type === 'true_false'
+            ? options
+            : [],
         correctAnswer,
         explanation,
       }),
@@ -103,7 +106,7 @@ export function QuestionBankView({ profile, questions, onRefresh }: QuestionBank
     setNotice('');
 
     const finalOptions =
-      type === 'multiple_choice' || type === 'true_false'
+      type === 'multiple_choice' || type === 'multi_choice' || type === 'true_false'
         ? liveValidation.normalizedOptions.filter((o) => o.trim() !== '')
         : [];
 
@@ -256,14 +259,18 @@ export function QuestionBankView({ profile, questions, onRefresh }: QuestionBank
                   if (next === 'true_false') {
                     setOptions(['Đúng', 'Sai']);
                     setCorrectAnswer('Đúng');
-                  } else if (next === 'multiple_choice' && options.length < 2) {
+                  } else if (
+                    (next === 'multiple_choice' || next === 'multi_choice') &&
+                    options.length < 2
+                  ) {
                     setOptions(['A. ', 'B. ', 'C. ', 'D. ']);
-                    setCorrectAnswer('A');
+                    setCorrectAnswer(next === 'multi_choice' ? 'A,B' : 'A');
                   }
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
               >
-                <option value="multiple_choice">Trắc nghiệm</option>
+                <option value="multiple_choice">Trắc nghiệm (1 đáp án)</option>
+                <option value="multi_choice">Trắc nghiệm (nhiều đáp án)</option>
                 <option value="true_false">Đúng / Sai</option>
                 <option value="fill_blank">Điền khuyết</option>
                 <option value="essay">Tự luận</option>
@@ -331,7 +338,7 @@ export function QuestionBankView({ profile, questions, onRefresh }: QuestionBank
             </div>
           </div>
 
-          {(type === 'multiple_choice' || type === 'true_false') && (
+          {(type === 'multiple_choice' || type === 'multi_choice' || type === 'true_false') && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -375,13 +382,17 @@ export function QuestionBankView({ profile, questions, onRefresh }: QuestionBank
                     ? 'Đáp án đúng (nhiều đáp án ngăn cách bởi |)'
                     : type === 'true_false'
                       ? 'Đáp án đúng (Đúng / Sai hoặc Đ,S,Đ,S)'
-                      : 'Đáp án đúng (A, B, C hoặc D)'}
+                      : type === 'multi_choice'
+                        ? 'Đáp án đúng nhiều lựa chọn (vd: A,C)'
+                        : 'Đáp án đúng (A, B, C hoặc D)'}
               </label>
               <input
                 type="text"
                 value={correctAnswer}
                 onChange={(e) => setCorrectAnswer(e.target.value)}
-                placeholder={type === 'multiple_choice' ? 'A' : 'Nhập đáp án chuẩn...'}
+                placeholder={
+                  type === 'multiple_choice' ? 'A' : type === 'multi_choice' ? 'A,C' : 'Nhập đáp án chuẩn...'
+                }
                 className="w-full px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
               />
             </div>
@@ -512,7 +523,7 @@ export function QuestionBankView({ profile, questions, onRefresh }: QuestionBank
               </div>
 
               <div className="text-sm text-slate-900 dark:text-white">
-                <MathText text={item.content} />
+                <MathText text={item.content} images={item.images} />
               </div>
 
               {item.options.length > 0 && (

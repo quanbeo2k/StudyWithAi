@@ -107,13 +107,16 @@
         "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
         "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
         "difficulty": { "type": "string", "enum": ["nhan_biet", "thong_hieu", "van_dung", "van_dung_cao"] },
-        "type": { "type": "string", "enum": ["multiple_choice", "true_false", "fill_blank", "essay"] },
+        "type": { "type": "string", "enum": ["multiple_choice", "multi_choice", "true_false", "fill_blank", "essay"] },
         "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
         "options": { "type": "array" },
         "correctAnswer": { "type": "string", "maxLength": 1500 },
         "explanation": { "type": "string", "maxLength": 4000 },
         "points": { "type": "number" },
         "latexValid": { "type": "boolean" },
+        "images": { "type": "array" },
+        "sharedPassage": { "type": "string", "maxLength": 8000 },
+        "passageId": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -137,6 +140,9 @@
         "totalPoints": { "type": "number" },
         "sourceType": { "type": "string", "enum": ["manual", "ai_import"] },
         "allowReview": { "type": "boolean" },
+        "startAt": { "type": "string", "maxLength": 40 },
+        "endAt": { "type": "string", "maxLength": 40 },
+        "maxAttempts": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -150,15 +156,30 @@
         "examId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "orderIndex": { "type": "integer" },
-        "type": { "type": "string", "enum": ["multiple_choice", "true_false", "fill_blank", "essay"] },
+        "type": { "type": "string", "enum": ["multiple_choice", "multi_choice", "true_false", "fill_blank", "essay"] },
         "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
         "options": { "type": "array" },
         "correctAnswer": { "type": "string", "maxLength": 1500 },
         "explanation": { "type": "string", "maxLength": 4000 },
         "points": { "type": "number" },
-        "latexValid": { "type": "boolean" }
+        "latexValid": { "type": "boolean" },
+        "images": { "type": "array" },
+        "sharedPassage": { "type": "string", "maxLength": 8000 },
+        "passageId": { "type": "string", "maxLength": 64 }
       },
       "required": ["examId", "teacherId", "orderIndex", "type", "content", "options", "correctAnswer", "explanation", "points", "latexValid"]
+    },
+    "ExamAnswerKeyDoc": {
+      "title": "ExamAnswerKeyDoc",
+      "description": "Teacher-restricted answer keys and explanations for an exam.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "keys": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examId", "teacherId", "keys", "updatedAt"]
     },
     "ImportDraft": {
       "title": "ImportDraft",
@@ -187,7 +208,7 @@
         "draftId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "orderIndex": { "type": "integer" },
-        "type": { "type": "string", "enum": ["multiple_choice", "true_false", "fill_blank", "essay"] },
+        "type": { "type": "string", "enum": ["multiple_choice", "multi_choice", "true_false", "fill_blank", "essay"] },
         "rawText": { "type": "string", "maxLength": 8000 },
         "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
         "options": { "type": "array" },
@@ -195,7 +216,14 @@
         "explanation": { "type": "string", "maxLength": 4000 },
         "points": { "type": "number" },
         "warnings": { "type": "array" },
-        "latexValid": { "type": "boolean" }
+        "latexValid": { "type": "boolean" },
+        "images": { "type": "array" },
+        "sharedPassage": { "type": "string", "maxLength": 8000 },
+        "passageId": { "type": "string", "maxLength": 64 },
+        "confidence": { "type": "number" },
+        "needsReview": { "type": "boolean" },
+        "reviewReason": { "type": "string", "maxLength": 500 },
+        "qualityStatus": { "type": "string", "enum": ["normalized", "needs_review", "error"] }
       },
       "required": ["draftId", "teacherId", "orderIndex", "type", "rawText", "content", "options", "correctAnswer", "explanation", "points", "warnings", "latexValid"]
     },
@@ -239,7 +267,7 @@
     },
     "ExamSubmission": {
       "title": "ExamSubmission",
-      "description": "Student exam attempt with autosaved answers, auto-grading, and teacher/AI essay grading.",
+      "description": "Student exam attempt with autosaved answers, deterministic auto-grading, and teacher essay grading.",
       "type": "object",
       "properties": {
         "examId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -256,37 +284,12 @@
         "totalScore": { "type": "number" },
         "maxScore": { "type": "number" },
         "teacherFeedback": { "type": "string", "maxLength": 5000 },
+        "attemptNumber": { "type": "integer" },
         "startedAt": { "type": "string", "format": "date-time" },
         "submittedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["examId", "examTitle", "subject", "classId", "teacherId", "studentId", "studentName", "status", "answers", "autoScore", "essayScore", "totalScore", "maxScore", "teacherFeedback", "startedAt", "updatedAt"]
-    },
-    "TutorSession": {
-      "title": "TutorSession",
-      "description": "AI study assistant conversation thread for a user.",
-      "type": "object",
-      "properties": {
-        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
-        "subject": { "type": "string", "maxLength": 80 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["userId", "title", "subject", "createdAt", "updatedAt"]
-    },
-    "TutorMessage": {
-      "title": "TutorMessage",
-      "description": "Single message in an AI study assistant conversation.",
-      "type": "object",
-      "properties": {
-        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "sender": { "type": "string", "enum": ["user", "assistant"] },
-        "content": { "type": "string", "minLength": 1, "maxLength": 16000 },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["sessionId", "userId", "sender", "content", "createdAt"]
     }
   },
   "firestore": {
@@ -328,7 +331,11 @@
     },
     "/exams/{examId}/questions/{questionId}": {
       "schema": { "$ref": "#/entities/ExamQuestion" },
-      "description": "Questions inside a specific exam."
+      "description": "Questions inside a specific exam (sanitized of answer keys for new exams)."
+    },
+    "/exams/{examId}/answerKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/ExamAnswerKeyDoc" },
+      "description": "Teacher/Admin-only exam answer keys and explanations."
     },
     "/importDrafts/{draftId}": {
       "schema": { "$ref": "#/entities/ImportDraft" },
@@ -349,14 +356,6 @@
     "/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/ExamSubmission" },
       "description": "Student exam attempts, autosaved answers, and grades."
-    },
-    "/tutorSessions/{sessionId}": {
-      "schema": { "$ref": "#/entities/TutorSession" },
-      "description": "AI study tutor conversation threads."
-    },
-    "/tutorSessions/{sessionId}/messages/{messageId}": {
-      "schema": { "$ref": "#/entities/TutorMessage" },
-      "description": "Messages within an AI tutor session."
     }
   }
 }

@@ -29,7 +29,6 @@ import { ExamRoomView } from './views/ExamRoomView';
 import { AiImporterView } from './views/AiImporterView';
 import { GradingQueueView } from './views/GradingQueueView';
 import { AnalyticsView } from './views/AnalyticsView';
-import { AiTutorView } from './views/AiTutorView';
 import { AdminUsersView } from './views/AdminUsersView';
 import type {
   AppSection,
@@ -73,10 +72,6 @@ export default function App() {
 
   const [activeSection, setActiveSection] = useState<AppSection>('dashboard');
   const [activeExam, setActiveExam] = useState<Exam | null>(null);
-  const [tutorInitialPrompt, setTutorInitialPrompt] = useState<{
-    text: string;
-    subject: string;
-  } | null>(null);
 
   const [classes, setClasses] = useState<Classroom[]>([]);
   const [enrollments, setEnrollments] = useState<StudentEnrollment[]>([]);
@@ -376,11 +371,6 @@ export default function App() {
     setActiveSection('exam_room');
   };
 
-  const handleAskTutor = (contextText: string, subject: string) => {
-    setTutorInitialPrompt({ text: contextText, subject });
-    setActiveSection('ai_tutor');
-  };
-
   return (
     <AppShell
       profile={profile}
@@ -458,7 +448,6 @@ export default function App() {
             setActiveSection('exams');
           }}
           onSubmitted={loadWorkspaceData}
-          onAskTutor={handleAskTutor}
         />
       )}
 
@@ -483,15 +472,6 @@ export default function App() {
           exams={exams}
           submissions={submissions}
           onReviewExam={handleStartExam}
-          onAskTutor={handleAskTutor}
-        />
-      )}
-
-      {activeSection === 'ai_tutor' && (
-        <AiTutorView
-          profile={profile}
-          initialPrompt={tutorInitialPrompt}
-          onConsumeInitialPrompt={() => setTutorInitialPrompt(null)}
         />
       )}
 
