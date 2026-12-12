@@ -1,0 +1,100 @@
+/**
+ * StudyAI Security Rules Verification Specification (Dirty Dozen Payloads)
+ * Maps each attack vector in security_spec.md to the expected PERMISSION_DENIED invariant
+ * enforced by firestore.rules.
+ */
+export const dirtyDozenSecurityCases = [
+  {
+    id: 'DD-01',
+    name: 'Self-Promotion on Signup',
+    path: '/users/student_u1',
+    operation: 'create',
+    payload: { uid: 'student_u1', displayName: 'Attacker', role: 'admin', isActive: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-02',
+    name: 'Shadow Role Escalation on Update',
+    path: '/users/student_u1',
+    operation: 'update',
+    payload: { displayName: 'Student', role: 'teacher' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-03',
+    name: 'Ghost Field Injection',
+    path: '/classes/c1',
+    operation: 'create',
+    payload: { name: 'Toán 12', isVerifiedSystem: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-04',
+    name: 'Email Spoofing Admin Bypass (unverified email)',
+    path: '/users/other_uid/private/info',
+    operation: 'get',
+    auth: { uid: 'spoof', token: { email: 'nghedeptrai837@gmail.com', email_verified: false } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-05',
+    name: 'PII Blanket Read',
+    path: '/users/teacher_u2/private/info',
+    operation: 'get',
+    auth: { uid: 'student_u1', token: { email_verified: true } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-06',
+    name: 'Join Code Scraping',
+    path: '/classCodes',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-07',
+    name: 'ID Poisoning (>128 chars)',
+    path: `/questions/${'a'.repeat(200)}`,
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-08',
+    name: 'Post-Submit Score Tampering',
+    path: '/submissions/sub_1',
+    operation: 'update',
+    payload: { autoScore: 10, totalScore: 10 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-09',
+    name: 'Unauthorized Exam Access (non-member)',
+    path: '/exams/exam_1/questions/q1',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-10',
+    name: 'Client Timestamp Forgery',
+    path: '/exams/exam_1',
+    operation: 'create',
+    payload: { createdAt: '2020-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-11',
+    name: 'Draft Exam Theft',
+    path: '/importDrafts/draft_1',
+    operation: 'get',
+    auth: { uid: 'student_u1', token: { email_verified: true } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-12',
+    name: 'Tutor Session Cross-Read',
+    path: '/tutorSessions/sess_1/messages/msg_1',
+    operation: 'get',
+    auth: { uid: 'user_b', token: { email_verified: true } },
+    expected: 'PERMISSION_DENIED',
+  },
+] as const;

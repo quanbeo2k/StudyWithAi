@@ -1,0 +1,361 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe user profile and role assignment managed by Admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "teacher", "student"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record containing user email address.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin allowlist document for RBAC verification.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "Online classroom managed by a teacher.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 600 },
+        "joinCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "memberCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "subject", "gradeLevel", "joinCode", "teacherId", "teacherName", "memberCount", "createdAt", "updatedAt"]
+    },
+    "ClassCodeLookup": {
+      "title": "ClassCodeLookup",
+      "description": "Direct join-code lookup index preventing blanket class list scraping.",
+      "type": "object",
+      "properties": {
+        "joinCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["joinCode", "classId", "className", "subject", "gradeLevel", "teacherId", "teacherName", "createdAt"]
+    },
+    "ClassMember": {
+      "title": "ClassMember",
+      "description": "Student membership inside a classroom.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "classId", "studentName", "joinedAt"]
+    },
+    "StudentEnrollment": {
+      "title": "StudentEnrollment",
+      "description": "User-scoped index of classes joined by a student.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "joinCode": { "type": "string", "minLength": 6, "maxLength": 12 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classId", "className", "subject", "gradeLevel", "teacherId", "teacherName", "joinCode", "joinedAt"]
+    },
+    "QuestionItem": {
+      "title": "QuestionItem",
+      "description": "Reusable question in a teacher's question bank.",
+      "type": "object",
+      "properties": {
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "difficulty": { "type": "string", "enum": ["nhan_biet", "thong_hieu", "van_dung", "van_dung_cao"] },
+        "type": { "type": "string", "enum": ["multiple_choice", "true_false", "fill_blank", "essay"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "options": { "type": "array" },
+        "correctAnswer": { "type": "string", "maxLength": 1500 },
+        "explanation": { "type": "string", "maxLength": 4000 },
+        "points": { "type": "number" },
+        "latexValid": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teacherId", "subject", "topic", "difficulty", "type", "content", "options", "correctAnswer", "explanation", "points", "latexValid", "createdAt", "updatedAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Online examination assigned to a classroom.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "durationMinutes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "published", "closed"] },
+        "questionCount": { "type": "integer" },
+        "totalPoints": { "type": "number" },
+        "sourceType": { "type": "string", "enum": ["manual", "ai_import"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "subject", "classId", "className", "teacherId", "teacherName", "durationMinutes", "status", "questionCount", "totalPoints", "sourceType", "createdAt", "updatedAt"]
+    },
+    "ExamQuestion": {
+      "title": "ExamQuestion",
+      "description": "Question belonging to a specific exam.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderIndex": { "type": "integer" },
+        "type": { "type": "string", "enum": ["multiple_choice", "true_false", "fill_blank", "essay"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "options": { "type": "array" },
+        "correctAnswer": { "type": "string", "maxLength": 1500 },
+        "explanation": { "type": "string", "maxLength": 4000 },
+        "points": { "type": "number" },
+        "latexValid": { "type": "boolean" }
+      },
+      "required": ["examId", "teacherId", "orderIndex", "type", "content", "options", "correctAnswer", "explanation", "points", "latexValid"]
+    },
+    "ImportDraft": {
+      "title": "ImportDraft",
+      "description": "Staged AI document import awaiting manual teacher confirmation before publishing.",
+      "type": "object",
+      "properties": {
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fileType": { "type": "string", "enum": ["docx", "pdf", "txt", "image"] },
+        "originalText": { "type": "string", "maxLength": 120000 },
+        "detectedTitle": { "type": "string", "maxLength": 200 },
+        "detectedSubject": { "type": "string", "maxLength": 100 },
+        "warningCount": { "type": "integer" },
+        "errorCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending_review", "confirmed", "discarded"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teacherId", "fileName", "fileType", "originalText", "detectedTitle", "detectedSubject", "warningCount", "errorCount", "status", "createdAt", "updatedAt"]
+    },
+    "ImportDraftItem": {
+      "title": "ImportDraftItem",
+      "description": "Extracted question item inside a staged AI import draft.",
+      "type": "object",
+      "properties": {
+        "draftId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderIndex": { "type": "integer" },
+        "type": { "type": "string", "enum": ["multiple_choice", "true_false", "fill_blank", "essay"] },
+        "rawText": { "type": "string", "maxLength": 8000 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "options": { "type": "array" },
+        "correctAnswer": { "type": "string", "maxLength": 1500 },
+        "explanation": { "type": "string", "maxLength": 4000 },
+        "points": { "type": "number" },
+        "warnings": { "type": "array" },
+        "latexValid": { "type": "boolean" }
+      },
+      "required": ["draftId", "teacherId", "orderIndex", "type", "rawText", "content", "options", "correctAnswer", "explanation", "points", "warnings", "latexValid"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Classroom assignment created by a teacher.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "maxPoints": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "classId", "className", "teacherId", "teacherName", "dueDate", "maxPoints", "status", "createdAt", "updatedAt"]
+    },
+    "AssignmentSubmission": {
+      "title": "AssignmentSubmission",
+      "description": "Student work submitted for an assignment.",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 15000 },
+        "status": { "type": "string", "enum": ["submitted", "graded"] },
+        "score": { "type": "number" },
+        "feedback": { "type": "string", "maxLength": 3000 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assignmentId", "classId", "teacherId", "studentId", "studentName", "content", "status", "score", "feedback", "submittedAt", "updatedAt"]
+    },
+    "ExamSubmission": {
+      "title": "ExamSubmission",
+      "description": "Student exam attempt with autosaved answers, auto-grading, and teacher/AI essay grading.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "examTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["in_progress", "submitted", "graded"] },
+        "answers": { "type": "object" },
+        "autoScore": { "type": "number" },
+        "essayScore": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "teacherFeedback": { "type": "string", "maxLength": 5000 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examId", "examTitle", "subject", "classId", "teacherId", "studentId", "studentName", "status", "answers", "autoScore", "essayScore", "totalScore", "maxScore", "teacherFeedback", "startedAt", "updatedAt"]
+    },
+    "TutorSession": {
+      "title": "TutorSession",
+      "description": "AI study assistant conversation thread for a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "subject", "createdAt", "updatedAt"]
+    },
+    "TutorMessage": {
+      "title": "TutorMessage",
+      "description": "Single message in an AI study assistant conversation.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sender": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "userId", "sender", "content", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public-safe user profile and role metadata."
+    },
+    "/users/{uid}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII email record readable only by owner or Admin."
+    },
+    "/users/{uid}/enrollments/{classId}": {
+      "schema": { "$ref": "#/entities/StudentEnrollment" },
+      "description": "Student's joined classes index."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role grant records."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Classrooms created by teachers."
+    },
+    "/classes/{classId}/members/{studentId}": {
+      "schema": { "$ref": "#/entities/ClassMember" },
+      "description": "Students enrolled in the classroom."
+    },
+    "/classCodes/{joinCode}": {
+      "schema": { "$ref": "#/entities/ClassCodeLookup" },
+      "description": "Direct lookup by joinCode without exposing full class listing."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuestionItem" },
+      "description": "Teacher question bank items."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Examinations assigned to classes."
+    },
+    "/exams/{examId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/ExamQuestion" },
+      "description": "Questions inside a specific exam."
+    },
+    "/importDrafts/{draftId}": {
+      "schema": { "$ref": "#/entities/ImportDraft" },
+      "description": "Staged AI document imports awaiting manual confirmation."
+    },
+    "/importDrafts/{draftId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ImportDraftItem" },
+      "description": "Extracted question items within an import draft."
+    },
+    "/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/Assignment" },
+      "description": "Classroom assignments."
+    },
+    "/assignments/{assignmentId}/studentWork/{studentId}": {
+      "schema": { "$ref": "#/entities/AssignmentSubmission" },
+      "description": "Student assignment submissions and grades."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ExamSubmission" },
+      "description": "Student exam attempts, autosaved answers, and grades."
+    },
+    "/tutorSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/TutorSession" },
+      "description": "AI study tutor conversation threads."
+    },
+    "/tutorSessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/TutorMessage" },
+      "description": "Messages within an AI tutor session."
+    }
+  }
+}
